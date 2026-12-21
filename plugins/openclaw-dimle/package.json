@@ -30,6 +30,7 @@
     "pack:openclaw": "node scripts/pack-openclaw.mjs"
   },
   "devDependencies": {
-    "esbuild": "0.28.2"
+    "esbuild": "0.28.2",
+    "openclaw": "2026.12.16"
   }
 }
