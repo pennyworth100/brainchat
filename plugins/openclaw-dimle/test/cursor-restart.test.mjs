@@ -66,3 +66,29 @@ test("failed dispatch leaves a durable cursor that retries after store recreatio
   assert.equal(result.processed, 1);
   assert.equal(await new CursorStore(file).get("storm935"), 21);
 });
+
+test("history gap remains blocked across store recreations without changing durable state", async (t) => {
+  const file = await fixture(t);
+  const initial = new CursorStore(file);
+  await initial.set("storm935", 30);
+  await initial.set("fixture-room-b", 70);
+  const saved = await fs.readFile(file, "utf8");
+  let dispatches = 0;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await assert.rejects(pollRoomOnce({
+      roomId: "storm935", ownUsername: "Alfred", legacyApi: true,
+      cursorStore: new CursorStore(file),
+      client: { getMessages: async (room, cursor) => {
+        assert.equal(room, "storm935");
+        assert.equal(cursor, 30);
+        return [{ id: 500, username: "Max", message: "outside retained window" }];
+      } },
+      dispatch: async () => { dispatches++; },
+    }), /History gap/);
+    assert.equal(await fs.readFile(file, "utf8"), saved);
+    const restored = new CursorStore(file);
+    assert.equal(await restored.get("storm935"), 30);
+    assert.equal(await restored.get("fixture-room-b"), 70);
+  }
+  assert.equal(dispatches, 0);
+});
