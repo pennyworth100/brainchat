@@ -9,19 +9,20 @@ import { runDimleMonitor } from './monitor.js';
 const section=cfg=>cfg?.channels?.dimle||{};
 export function resolveDimleAccount(cfg,accountId='default') {
  const v=section(cfg);
- if(!v.baseUrl||typeof v.apiKey!=='string'||!v.username||!v.rooms?.length||!v.agentId||!path.isAbsolute(v.stateDir||'')) throw new Error('Dimle requires resolved apiKey, baseUrl, username, rooms, isolated agentId and absolute stateDir');
- return {...v,accountId,enabled:v.enabled!==false,rooms:[...new Set(v.rooms.map(parseDimleTarget))],pollMs:v.pollMs||2000};
+ const rooms=Array.isArray(v.rooms)?[...new Set(v.rooms.map(parseDimleTarget))]:[];
+ const configured=Boolean(v.baseUrl&&typeof v.apiKey==='string'&&v.apiKey.length>=16&&v.username&&rooms.length&&v.agentId&&path.isAbsolute(v.stateDir||''));
+ return {...v,accountId,enabled:v.enabled===true,configured,rooms,pollMs:v.pollMs||2000};
 }
 function inspectAccount(cfg) {
- const v=section(cfg);return {enabled:v.enabled!==false,configured:Boolean(v.apiKey&&v.baseUrl&&v.username&&v.rooms?.length&&v.agentId&&v.stateDir),tokenStatus:v.apiKey?'configured':'missing'};
+ const v=section(cfg);return {enabled:v.enabled===true,configured:Boolean(v.apiKey&&v.baseUrl&&v.username&&v.rooms?.length&&v.agentId&&v.stateDir),tokenStatus:v.apiKey?'configured':'missing'};
 }
 function idFor(p) {return p.deliveryQueueId ? ('oc-'+p.deliveryQueueId+'-'+(p.deliveryPartIndex||0)).replace(/[^a-zA-Z0-9_-]/g,'_').slice(0,180):'oc-'+crypto.randomUUID();}
 const base=createChatChannelPlugin({
  base:createChannelPluginBase({id:'dimle',capabilities:{chatTypes:['group']},config:{
  listAccountIds:()=>['default'],defaultAccountId:()=> 'default',resolveAccount:resolveDimleAccount,inspectAccount,
- isEnabled:a=>a.enabled,isConfigured:a=>Boolean(a.apiKey&&a.rooms.length)},setup:{}}),
+ isEnabled:a=>a.enabled,isConfigured:a=>a.configured},setup:{}}),
  outbound:{attachedResults:{channel:'dimle',async sendText(p){
- const a=resolveDimleAccount(p.cfg,p.accountId);const roomId=parseDimleTarget(p.to);
+ const a=resolveDimleAccount(p.cfg,p.accountId);if(!a.enabled||!a.configured) throw new Error('Dimle account not enabled/configured');const roomId=parseDimleTarget(p.to);
  if(!a.rooms.includes(roomId)) throw new Error('Room not authorized');
  const id=idFor(p);const client=createDimleClient(a);
  return new DeliveryStore(path.join(a.stateDir,'outbound')).send(id,p.text,async()=>{
@@ -32,9 +33,10 @@ const base=createChatChannelPlugin({
 });
 export const dimlePlugin={...base,
  groups:{resolveToolPolicy:()=>({allow:[],deny:['*']})},
- status:{async probeAccount({account}){await createDimleClient(account).getMessages(account.rooms[0]);return {ok:true,rooms:account.rooms.length};}},
+ status:{async probeAccount({account}){if(!account.configured)return {ok:false,error:'Dimle account not configured'};await createDimleClient(account).getMessages(account.rooms[0]);return {ok:true,rooms:account.rooms.length};}},
  gateway:{async startAccount(ctx){
  const a=ctx.account;
+ if(!a.enabled||!a.configured) throw new Error('Dimle account not enabled/configured');
  const client=createDimleClient(a);
  const store=new DeliveryStore(path.join(a.stateDir,'replies'));
  const cursorStore=new CursorStore(path.join(a.stateDir,'cursors.json'));

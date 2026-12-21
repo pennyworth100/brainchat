@@ -1,6 +1,6 @@
 {
   "name": "@dimle/openclaw-channel",
-  "version": "3.0.52",
+  "version": "3.0.53",
   "description": "Native Dimle channel for OpenClaw",
   "type": "module",
   "license": "UNLICENSED",
@@ -26,6 +26,10 @@
     }
   },
   "scripts": {
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "pack:openclaw": "node scripts/pack-openclaw.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
   }
 }
