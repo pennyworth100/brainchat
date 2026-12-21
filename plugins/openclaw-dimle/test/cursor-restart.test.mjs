@@ -92,3 +92,25 @@ test("history gap remains blocked across store recreations without changing dura
   }
   assert.equal(dispatches, 0);
 });
+
+test("invalid persisted cursors stop polling without fetching or overwriting state", async (t) => {
+  const file = await fixture(t);
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  for (const raw of ['null', '[]', '42', '"cursor"', '{"storm935":-1}', '{"storm935":"30"}', '{"storm935":1.5}', '{"storm935":9007199254740992}', '{"storm935":30,"fixture-room-b":null}']) {
+    await fs.writeFile(file, raw);
+    const store = new CursorStore(file);
+    let fetches = 0;
+    let dispatches = 0;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await assert.rejects(pollRoomOnce({
+        roomId: "storm935", ownUsername: "Alfred", cursorStore: store,
+        client: { getMessages: async () => { fetches++; return []; } },
+        dispatch: async () => { dispatches++; },
+      }), /Invalid Dimle cursor state/);
+    }
+    await assert.rejects(store.set("storm935", 100), /Invalid Dimle cursor state/);
+    assert.equal(fetches, 0);
+    assert.equal(dispatches, 0);
+    assert.equal(await fs.readFile(file, "utf8"), raw);
+  }
+});

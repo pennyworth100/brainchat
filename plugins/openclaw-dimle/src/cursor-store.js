@@ -11,7 +11,11 @@ export class CursorStore {
     if (this.state) return this.state;
     try {
       const raw = JSON.parse(await fs.readFile(this.filePath, "utf8"));
-      this.state = raw && typeof raw === "object" ? raw : {};
+      if (!raw || typeof raw !== "object" || Array.isArray(raw) ||
+          Object.values(raw).some(value => !Number.isSafeInteger(value) || value < 0)) {
+        throw new Error("Invalid Dimle cursor state; reconciliation required");
+      }
+      this.state = raw;
     } catch (error) {
       if (error?.code !== "ENOENT") throw error;
       this.state = {};
