@@ -1,0 +1,18 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {createTransport,RoomA2AAdapter} from './adapter.mjs';
+import {createDimleClient,parseDimleTarget} from '../../plugins/openclaw-dimle/src/client.js';
+import {CursorStore} from '../../plugins/openclaw-dimle/src/cursor-store.js';
+import {DeliveryStore} from '../../plugins/openclaw-dimle/src/delivery-store.js';
+import {runDimleMonitor} from '../../plugins/openclaw-dimle/src/monitor.js';
+const config=JSON.parse(await fs.readFile(process.argv[2],'utf8'));
+const roomId=parseDimleTarget(config.roomId);
+if(!path.isAbsolute(config.stateDir||''))throw Error('Absolute persistent stateDir required');
+if(!process.env.DIMLE_API_KEY||!process.env.A2A_PEER_TOKEN)throw Error('Missing injected credentials');
+const client=createDimleClient({baseUrl:config.baseUrl,apiKey:process.env.DIMLE_API_KEY,username:config.username,legacyApi:config.legacyApi===true});
+const transport=await createTransport({endpoint:config.endpoint,token:process.env.A2A_PEER_TOKEN});
+const deliveries=new DeliveryStore(path.join(config.stateDir,'replies'));
+const adapter=new RoomA2AAdapter({roomId,subscriptionId:config.subscriptionId,transport,stateDir:path.join(config.stateDir,'tasks'),sendReply:(id,text)=>deliveries.send(id,text,()=>client.sendMessage({roomId,text,clientMessageId:id}))});
+const abort=new AbortController();
+process.once('SIGTERM',()=>abort.abort());process.once('SIGINT',()=>abort.abort());
+await runDimleMonitor({rooms:[roomId],ownUsername:config.username,ownAliases:config.ownAliases||[],mentionPattern:config.mentionPattern||'\\bAlfred(?:zie)?\\b',legacyApi:config.legacyApi===true,pollMs:config.pollMs||2000,client,cursorStore:new CursorStore(path.join(config.stateDir,'cursors.json')),signal:abort.signal,dispatch:event=>adapter.dispatch(event),log:{warn:()=>console.error('Subscription delivery pending or unavailable; retained state requires inspection')}});

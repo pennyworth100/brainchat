@@ -2,7 +2,9 @@
   "id": "dimle",
   "name": "Dimle",
   "description": "Native OpenClaw channel for Dimle rooms",
-  "channels": ["dimle"],
+  "channels": [
+    "dimle"
+  ],
   "configSchema": {
     "type": "object",
     "additionalProperties": false,
@@ -14,26 +16,109 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "enabled": { "type": "boolean" },
-          "baseUrl": { "type": "string", "format": "uri" },
-          "apiKey": { "type": "string", "minLength": 16 },
-          "username": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "enabled": {
+            "type": "boolean"
+          },
+          "baseUrl": {
+            "type": "string",
+            "format": "uri"
+          },
+          "apiKey": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 16
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "source": {
+                    "enum": [
+                      "env",
+                      "file",
+                      "exec"
+                    ]
+                  },
+                  "provider": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "source",
+                  "provider",
+                  "id"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "username": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
           "rooms": {
             "type": "array",
             "minItems": 1,
             "uniqueItems": true,
-            "items": { "type": "string", "pattern": "^[A-Za-z0-9_-]{4,64}$" }
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{4,64}$"
+            }
           },
-          "pollMs": { "type": "integer", "minimum": 500, "maximum": 30000 }
+          "pollMs": {
+            "type": "integer",
+            "minimum": 500,
+            "maximum": 30000
+          },
+          "agentId": {
+            "type": "string",
+            "pattern": "^[a-z0-9_-]+$"
+          },
+          "legacyApi": {
+            "type": "boolean"
+          },
+          "mentionPattern": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "ownAliases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "stateDir": {
+            "type": "string"
+          }
         },
-        "required": ["baseUrl", "apiKey", "username", "rooms"]
+        "required": [
+          "baseUrl",
+          "apiKey",
+          "username",
+          "rooms"
+        ]
       },
       "uiHints": {
-        "apiKey": { "label": "Agent API key", "sensitive": true },
-        "baseUrl": { "label": "Dimle URL" },
-        "username": { "label": "Agent name" },
-        "rooms": { "label": "Rooms" },
-        "pollMs": { "label": "Polling interval (ms)" }
+        "apiKey": {
+          "label": "Agent API key",
+          "sensitive": true
+        },
+        "baseUrl": {
+          "label": "Dimle URL"
+        },
+        "username": {
+          "label": "Agent name"
+        },
+        "rooms": {
+          "label": "Rooms"
+        },
+        "pollMs": {
+          "label": "Polling interval (ms)"
+        }
       }
     }
   }

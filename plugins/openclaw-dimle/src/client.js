@@ -20,7 +20,7 @@ async function requestJson(url, options, timeoutMs = 10_000) {
   return body;
 }
 
-export function createDimleClient({ baseUrl, apiKey, timeoutMs = 10_000 }) {
+export function createDimleClient({ baseUrl, apiKey, username, legacyApi = false, timeoutMs = 10_000 }) {
   const root = normalizeBaseUrl(baseUrl);
   const headers = { "x-api-key": apiKey };
 
@@ -28,7 +28,7 @@ export function createDimleClient({ baseUrl, apiKey, timeoutMs = 10_000 }) {
     async getMessages(roomId, afterId = 0) {
       const query = new URLSearchParams({ afterId: String(afterId) });
       const body = await requestJson(
-        `${root}/api/messages/${encodeURIComponent(roomId)}?${query}`,
+        `${root}/api/messages/${encodeURIComponent(roomId)}${legacyApi ? '' : '?' + query}`,
         { headers },
         timeoutMs
       );
@@ -44,7 +44,8 @@ export function createDimleClient({ baseUrl, apiKey, timeoutMs = 10_000 }) {
         {
           method: "POST",
           headers: { ...headers, "content-type": "application/json" },
-          body: JSON.stringify({ roomId, message: text, clientMessageId }),
+          body: JSON.stringify({ roomId, message: text, clientMessageId, ...(legacyApi ? { username } : {}) }),
+          redirect: 'error',
         },
         timeoutMs
       );

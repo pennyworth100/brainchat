@@ -1,6 +1,6 @@
 {
   "name": "@dimle/openclaw-channel",
-  "version": "3.0.5",
+  "version": "3.0.52",
   "description": "Native Dimle channel for OpenClaw",
   "type": "module",
   "license": "UNLICENSED",
@@ -8,13 +8,16 @@
     "index.js",
     "setup-entry.js",
     "openclaw.plugin.json",
-    "src"
+    "src",
+    "secret-contract-api.js"
   ],
   "peerDependencies": {
     "openclaw": ">=2026.9.8"
   },
   "openclaw": {
-    "extensions": ["./index.js"],
+    "extensions": [
+      "./index.js"
+    ],
     "setupEntry": "./setup-entry.js",
     "channel": {
       "id": "dimle",

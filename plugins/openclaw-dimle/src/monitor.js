@@ -2,8 +2,10 @@ const DEFAULT_POLL_MS = 1000;
 
 function wait(ms, signal) {
   return new Promise((resolve) => {
-    const timer = setTimeout(resolve, ms);
-    signal?.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
+    const done = () => { clearTimeout(timer); signal?.removeEventListener("abort",done); resolve(); };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener("abort", done, { once: true });
+    if (signal?.aborted) done();
   });
 }
 
@@ -14,7 +16,7 @@ export function messageText(event) {
   return `[${event.type || "event"}]`;
 }
 
-export async function pollRoomOnce({ roomId, ownUsername, client, cursorStore, dispatch }) {
+export async function pollRoomOnce({ roomId, ownUsername, ownAliases = [], mentionPattern, legacyApi = false, client, cursorStore, dispatch }) {
   const savedCursor = await cursorStore.get(roomId);
   const events = (await client.getMessages(roomId, savedCursor ?? 0))
     .filter((event) => Number.isSafeInteger(event.id))
@@ -26,12 +28,19 @@ export async function pollRoomOnce({ roomId, ownUsername, client, cursorStore, d
     return { bootstrapped: true, processed: 0, cursor: highWatermark };
   }
 
+  if (legacyApi && savedCursor > 0 && events.length && !events.some(e=>e.id===savedCursor) && events.at(-1).id>savedCursor) {
+    throw new Error('History gap: saved cursor is outside the server history window; reconciliation required');
+  }
   let cursor = savedCursor;
   let processed = 0;
   for (const event of events) {
     if (event.id <= cursor) continue;
-    if (event.username !== ownUsername) {
-      await dispatch({ ...event, roomId, message: messageText(event) });
+    const self = [ownUsername,...ownAliases].some(n=>n.toLocaleLowerCase()===String(event.username).toLocaleLowerCase());
+    const text=messageText(event);
+    const addressed = !mentionPattern || new RegExp(mentionPattern,'iu').test(text);
+    if (!self && addressed && !text.trimStart().startsWith('/')) {
+      await dispatch({ ...event, roomId, message: text,
+        recentContext: events.filter(e=>e.id<event.id).slice(-20).map(e=>({id:e.id,username:e.username,message:messageText(e).slice(0,2000)})) });
       processed += 1;
     }
     cursor = event.id;
@@ -48,12 +57,14 @@ export async function runDimleMonitor(options) {
     try {
       for (const roomId of rooms) {
         if (signal.aborted) break;
-        await pollRoomOnce({ ...options, roomId });
+        const result = await pollRoomOnce({ ...options, roomId });
+        options.onPoll?.(roomId, result);
       }
       consecutiveFailures = 0;
       await wait(pollMs, signal);
     } catch (error) {
       consecutiveFailures += 1;
+      options.onPollError?.(error);
       log?.warn?.(`Dimle receive failed; retrying (${error instanceof Error ? error.message : String(error)})`);
       await wait(Math.min(30_000, pollMs * 2 ** Math.min(consecutiveFailures, 5)), signal);
     }

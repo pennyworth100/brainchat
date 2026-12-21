@@ -28,10 +28,11 @@ export class CursorStore {
   async set(roomId, value) {
     if (!Number.isSafeInteger(value) || value < 0) throw new Error("Invalid Dimle cursor");
     const state = await this.load();
-    state[roomId] = value;
+    const next = { ...state, [roomId]: value };
     await fs.mkdir(path.dirname(this.filePath), { recursive: true, mode: 0o700 });
     const temporary = `${this.filePath}.${process.pid}.tmp`;
-    await fs.writeFile(temporary, `${JSON.stringify(state)}\n`, { mode: 0o600 });
+    await fs.writeFile(temporary, `${JSON.stringify(next)}\n`, { mode: 0o600 });
     await fs.rename(temporary, this.filePath);
+    this.state = next;
   }
 }
