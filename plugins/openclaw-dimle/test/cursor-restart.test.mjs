@@ -114,3 +114,37 @@ test("invalid persisted cursors stop polling without fetching or overwriting sta
     assert.equal(await fs.readFile(file, "utf8"), raw);
   }
 });
+
+test("concurrent room cursor writes survive store recreation", async (t) => {
+  const file = await fixture(t);
+  const store = new CursorStore(file);
+  await store.set("storm935", 10);
+  await store.set("fixture-room-b", 70);
+  await Promise.all([
+    store.set("storm935", 11),
+    store.set("fixture-room-b", 71),
+    store.set("storm935", 12),
+  ]);
+  const restored = new CursorStore(file);
+  for (const [room, value] of [["storm935", 12], ["fixture-room-b", 71]]) {
+    assert.equal(await store.get(room), value);
+    assert.equal(await restored.get(room), value);
+  }
+});
+
+test("failed cursor write preserves state and permits a later write", async (t) => {
+  const file = await fixture(t);
+  const store = new CursorStore(file);
+  await store.set("storm935", 10);
+  const saved = await fs.readFile(file, "utf8");
+  const temporary = `${file}.${process.pid}.tmp`;
+  await fs.mkdir(temporary);
+  await assert.rejects(store.set("storm935", 11), { code: "EISDIR" });
+  assert.equal(await store.get("storm935"), 10);
+  assert.equal(await fs.readFile(file, "utf8"), saved);
+  await fs.rmdir(temporary);
+  await store.set("fixture-room-b", 71);
+  const restored = new CursorStore(file);
+  assert.equal(await restored.get("storm935"), 10);
+  assert.equal(await restored.get("fixture-room-b"), 71);
+});
