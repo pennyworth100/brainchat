@@ -16,7 +16,8 @@ try {
     roomId: 'fixture-crash', ownUsername: 'Alfred', cursorStore: new CursorStore(file),
     client: { getMessages: async () => [{ id: 11, username: 'Max', message: 'synthetic' }] },
     dispatch: async event => {
-      await store.send(`reply-${event.roomId}-${event.id}-0`, 'synthetic reply', async () => {
+      const reply = mode === 'changed' ? 'changed synthetic reply' : 'synthetic reply';
+      await store.send(`reply-${event.roomId}-${event.id}-0`, reply, async () => {
         // Persistent local effect, not an HTTP request or proof of live delivery.
         const handle = await fs.open(path.join(root, 'effects.log'), 'a');
         try { await handle.writeFile(`${event.id}\n`); await handle.sync(); }

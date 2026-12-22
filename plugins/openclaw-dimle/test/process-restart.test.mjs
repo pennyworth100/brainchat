@@ -77,7 +77,22 @@ for (const status of ["sent", "sending"]) {
       assert.equal(paused.child.kill("SIGKILL"), true);
       assert.deepEqual(await paused.exited, [null, "SIGKILL"]);
 
-      // Two fresh processes prove the fence survives and remains effective.
+      // Changed model output must not overwrite either fence or acknowledge the event.
+      const fenceFile = path.join(directory, "replies/reply-fixture-crash-11-0.json");
+      const originalFence = await fs.readFile(fenceFile, "utf8");
+      const originalCursor = await fs.readFile(file, "utf8");
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const changed = worker(t, file, "changed", "delivery-crash-worker.mjs");
+        assert.deepEqual(await changed.message, {
+          error: "Delivery payload changed; manual reconciliation required",
+        });
+        assert.deepEqual(await changed.exited, [0, null]);
+        assert.equal(await effects(), "11\n");
+        assert.equal(await fs.readFile(fenceFile, "utf8"), originalFence);
+        assert.equal(await fs.readFile(file, "utf8"), originalCursor);
+      }
+
+      // Two fresh processes prove the original payload's fence still works.
       for (let attempt = 0; attempt < 2; attempt++) {
         const resumed = worker(t, file, "resume", "delivery-crash-worker.mjs");
         assert.deepEqual(await resumed.message, status === "sent"

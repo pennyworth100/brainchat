@@ -39,3 +39,8 @@ stored result and advances the cursor without repeating the effect. With a
 cursor unchanged. This checks the production CursorStore/DeliveryStore locally,
 not HTTP delivery, SDK inference, power-loss durability, or live exactly-once
 execution. Inference may run again; changed reply text also requires reconciliation.
+
+The 3.0.67 regression retries changed reply text in two fresh processes for each
+fence state. Both attempts must fail closed with byte-identical fence and cursor
+files and no additional synthetic effect. Subsequent original-text retries still
+follow the `sent`/`sending` behavior above; no automatic reconciliation is implied.
