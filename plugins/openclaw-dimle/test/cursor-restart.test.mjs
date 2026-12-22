@@ -148,3 +148,33 @@ test("failed cursor write preserves state and permits a later write", async (t) 
   assert.equal(await restored.get("storm935"), 10);
   assert.equal(await restored.get("fixture-room-b"), 71);
 });
+
+test("equal message IDs in two rooms remain independent across store recreation", async (t) => {
+  const file = await fixture(t);
+  const rooms = ["fixture-room-a", "fixture-room-b"];
+  const store = new CursorStore(file);
+  for (const room of rooms) await store.set(room, 10);
+  const delivered = [];
+  const poll = (roomId, cursorStore) => pollRoomOnce({
+    roomId, cursorStore, ownUsername: "Alfred", legacyApi: true,
+    client: { getMessages: async (room, cursor) => {
+      assert.equal(room, roomId);
+      assert.ok([10, 11].includes(cursor));
+      return [
+        { id: 10, username: "Max", message: "committed" },
+        { id: 11, username: "Max", message: `pending in ${room}` },
+        { id: 11, username: "Max", message: `pending in ${room}` },
+      ];
+    } },
+    dispatch: async (event) => delivered.push([event.roomId, event.id, event.message]),
+  });
+  assert.deepEqual(await poll(rooms[0], store), { bootstrapped: false, processed: 1, cursor: 11 });
+  assert.equal(await new CursorStore(file).get(rooms[1]), 10);
+  assert.deepEqual(await poll(rooms[1], store), { bootstrapped: false, processed: 1, cursor: 11 });
+  const restored = new CursorStore(file);
+  for (const room of rooms) {
+    assert.equal(await restored.get(room), 11);
+    assert.deepEqual(await poll(room, restored), { bootstrapped: false, processed: 0, cursor: 11 });
+  }
+  assert.deepEqual(delivered, rooms.map(room => [room, 11, `pending in ${room}`]));
+});
