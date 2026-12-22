@@ -2,6 +2,8 @@ import type { ChatMessage, RoomSession } from "./room-session";
 
 import { encodeAttachmentMessage, type AttachmentMessage } from "./attachment-message";
 
+import { validateAttachmentBatch } from "./attachment-batch";
+
 export const MAX_FILE_SIZE = 100 * 1024 * 1024;
 
 export async function uploadRoomFile(
@@ -11,7 +13,24 @@ export async function uploadRoomFile(
   request: typeof fetch = fetch,
   description: AttachmentMessage = { caption: "", recipient: "" }
 ): Promise<{ message: ChatMessage }> {
-  if (file.size > MAX_FILE_SIZE) throw new Error("File is too large (maximum 100 MB).");
+  return uploadFiles([file], false, roomId, session, request, description);
+}
+
+export async function uploadRoomFiles(
+  files: File[], roomId: string,
+  session: Pick<RoomSession, "sync" | "reconnect">,
+  request: typeof fetch = fetch,
+  description: AttachmentMessage = { caption: "", recipient: "" }
+): Promise<{ message: ChatMessage }> {
+  return uploadFiles(files, true, roomId, session, request, description);
+}
+
+async function uploadFiles(
+  files: File[], batch: boolean, roomId: string,
+  session: Pick<RoomSession, "sync" | "reconnect">,
+  request: typeof fetch, description: AttachmentMessage
+): Promise<{ message: ChatMessage }> {
+  validateAttachmentBatch(files);
   const metadata = encodeAttachmentMessage(description);
   let socketId = await session.sync();
   // Only retry a rejected authentication request: it cannot have saved a file.
@@ -21,8 +40,8 @@ export async function uploadRoomFile(
     const timer = setTimeout(() => controller.abort(), 120_000);
     try {
       const form = new FormData();
-      form.append("file", file);
-      const response = await request("/api/upload", {
+      for (const file of files) form.append(batch ? "files" : "file", file);
+      const response = await request(batch ? "/api/uploads" : "/api/upload", {
         method: "POST",
         headers: { "x-room-id": roomId, "x-socket-id": socketId, "x-dimle-message": metadata },
         body: form,

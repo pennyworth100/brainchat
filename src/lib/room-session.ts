@@ -8,7 +8,9 @@ export interface RoomCredentials {
   password?: string;
   creationToken?: string;
 }
+export interface ChatAttachment { url: string; name: string; size: number; mime: string }
 export interface ChatMessage {
+  attachments?: ChatAttachment[];
   id: number;
   type: "message" | "file" | "image";
   username: string;

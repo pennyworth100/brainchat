@@ -17,7 +17,8 @@ import { createRoomSession, mergeMessages, type ChatMessage, type ConnectionStat
 import { roomDocumentTitle, roomNotificationBody, shouldNotifyRoomMessage } from "@/lib/room-notifications";
 import { APP_VERSION } from "@/lib/app-version";
 import { addressedMessage } from "@/lib/attachment-message";
-import { MAX_FILE_SIZE, uploadRoomFile } from "@/lib/upload-client";
+import { uploadRoomFiles } from "@/lib/upload-client";
+import { appendAttachmentDraft } from "@/lib/attachment-batch";
 import { sendPrivateMessage } from "@/lib/private-message-client";
 
 // ── Types ───────────────────────────────────────────────────────────────────
@@ -121,7 +122,7 @@ function MessageBubble({
   }
 
   if (msg.type === "file") {
-    const isImage = msg.mime?.startsWith("image/");
+    const files = msg.attachments?.length ? msg.attachments : [msg];
     return (
       <div className={`max-w-[85%] ${isSelf ? "self-end" : "self-start"}`}>
         <div
@@ -139,36 +140,36 @@ function MessageBubble({
               : "bg-dimle-card border border-dimle-border rounded-[4px_14px_14px_14px] shadow-[0_1px_2px_rgba(0,0,0,0.04)]"
           }`}
         >
-          {isImage ? (
+          {files.map((file, index) => <div key={index} className="mb-2">{file.mime?.startsWith("image/") ? (
             <img
-              src={msg.url}
-              alt={msg.name || "image"}
+              src={file.url}
+              alt={file.name || "image"}
               className="max-w-[280px] max-h-[300px] rounded-xl cursor-pointer block"
-              onClick={() => msg.url && onImageClick(msg.url)}
+              onClick={() => file.url && onImageClick(file.url)}
             />
           ) : (
             <div className="flex items-center gap-3 min-w-[200px] max-w-[280px]">
               <div className="text-2xl flex-shrink-0">
-                {fileIcon(msg.mime, msg.name)}
+                {fileIcon(file.mime, file.name)}
               </div>
               <div className="flex-1 min-w-0">
                 <div className="text-sm font-semibold text-dimle-text-primary truncate">
-                  {msg.name}
+                  {file.name}
                 </div>
                 <div className="text-xs text-dimle-text-muted mt-0.5">
-                  {fmtSize(msg.size)}
+                  {fmtSize(file.size)}
                 </div>
               </div>
               <a
-                href={msg.url}
-                download={msg.name}
+                href={file.url}
+                download={file.name}
                 title="Download"
                 className="flex-shrink-0 w-8 h-8 rounded-full bg-dimle-surface flex items-center justify-center text-dimle-accent hover:bg-dimle-accent-light transition-colors"
               >
                 ⬇
               </a>
             </div>
-          )}
+          )}</div>)}
           {msg.message && <p className="mt-2 whitespace-pre-wrap break-words text-dimle-text-primary">{msg.message}</p>}
           <span className="block text-right text-[0.7rem] text-dimle-text-muted mt-1 select-none">
             {fmtTs(msg.ts)}
@@ -350,6 +351,21 @@ function DMPanel({
 
 // ── Main Room Component ─────────────────────────────────────────────────────
 
+function AttachmentDraftItem({ file, disabled, onRemove }: { file: File; disabled: boolean; onRemove: () => void }) {
+  const [preview, setPreview] = useState<string | null>(null);
+  useEffect(() => {
+    if (!file.type.startsWith("image/")) return;
+    const url = URL.createObjectURL(file);
+    setPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+  return <div className="flex items-center gap-3 py-2">
+    {preview && <img src={preview} alt={`Attachment preview: ${file.name}`} className="max-w-[100px] max-h-[80px] rounded-lg object-contain" />}
+    <span className="min-w-0 break-all">{file.name} · {fmtSize(file.size)}</span>
+    <button type="button" disabled={disabled} onClick={onRemove} className="ml-auto" aria-label={`Remove attachment ${file.name}`}>Remove</button>
+  </div>;
+}
+
 function RoomInner() {
   const searchParams = useSearchParams();
   const rawRoomId = searchParams.get("id");
@@ -362,15 +378,8 @@ function RoomInner() {
   const [passwordInput, setPasswordInput] = useState("");
   const [joinError, setJoinError] = useState("");
   const [msgInput, setMsgInput] = useState("");
-  const [pendingFile, setPendingFile] = useState<File | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
   const [recipient, setRecipient] = useState("");
-  useEffect(() => {
-    if (!pendingFile?.type.startsWith("image/")) { setPreviewUrl(null); return; }
-    const url = URL.createObjectURL(pendingFile);
-    setPreviewUrl(url);
-    return () => URL.revokeObjectURL(url);
-  }, [pendingFile]);
   const [userCount, setUserCount] = useState(0);
   const [userList, setUserList] = useState<string[]>([]);
   const [showParticipants, setShowParticipants] = useState(false);
@@ -614,29 +623,29 @@ function RoomInner() {
     });
   }, [usernameInput, passwordInput, roomId]);
 
-  const selectFile = useCallback((file: File) => {
-    if (sendingRef.current) return;
-    if (file.size > MAX_FILE_SIZE) {
-      setTimeline((prev) => [...prev, { kind: "sys", text: "File is too large (maximum 100 MB).", id: getId() }]);
+  const selectFiles = useCallback((files: File[]) => {
+    if (sendingRef.current || !files.length) return;
+    try { setPendingFiles(appendAttachmentDraft(pendingFiles, files)); }
+    catch (err) {
+      setTimeline(prev => [...prev, { kind: "sys", text: (err as Error).message, id: getId() }]);
       return;
     }
-    setPendingFile(file);
     msgInputRef.current?.focus();
-  }, []);
+  }, [pendingFiles]);
 
   const sendMessage = useCallback(async () => {
     const msg = addressedMessage(msgInput, recipient);
     const session = sessionRef.current;
     const socket = socketRef.current;
-    if ((!msgInput.trim() && !pendingFile) || !username || !roomId || !session || !socket || sendingRef.current) return;
+    if ((!msgInput.trim() && !pendingFiles.length) || !username || !roomId || !session || !socket || sendingRef.current) return;
     sendingRef.current = true;
     setSending(true);
     try {
       if (recipient && !userList.includes(recipient)) throw new Error("Recipient is no longer in this room. Choose a recipient again.");
-      if (pendingFile) {
-        const data = await uploadRoomFile(pendingFile, roomId, session, fetch, { caption: msgInput, recipient });
+      if (pendingFiles.length) {
+        const data = await uploadRoomFiles(pendingFiles, roomId, session, fetch, { caption: msgInput, recipient });
         receiveMessages([data.message]);
-        setPendingFile(null);
+        setPendingFiles([]);
       } else {
         await session.sync();
         const result = await socket.timeout(10_000).emitWithAck("send-message", { roomId, message: msg });
@@ -652,16 +661,15 @@ function RoomInner() {
       sendingRef.current = false;
       setSending(false);
     }
-  }, [msgInput, recipient, pendingFile, userList, username, roomId, receiveMessages]);
+  }, [msgInput, recipient, pendingFiles, userList, username, roomId, receiveMessages]);
 
   const handleDrop = useCallback(
     (e: DragEvent) => {
       e.preventDefault();
       setDragOver(false);
-      const file = e.dataTransfer.files[0];
-      if (file) selectFile(file);
+      selectFiles(Array.from(e.dataTransfer.files));
     },
-    [selectFile]
+    [selectFiles]
   );
 
   const handlePaste = useCallback(
@@ -669,16 +677,10 @@ function RoomInner() {
       if (!username) return;
       const items = e.clipboardData?.items;
       if (!items) return;
-      for (const item of Array.from(items)) {
-        if (item.kind === "file") {
-          e.preventDefault();
-          const file = item.getAsFile();
-          if (file) selectFile(file);
-          break;
-        }
-      }
+      const files = Array.from(items).filter(item => item.kind === "file").map(item => item.getAsFile()).filter((file): file is File => file !== null);
+      if (files.length) { e.preventDefault(); selectFiles(files); }
     },
-    [username, selectFile]
+    [username, selectFiles]
   );
 
   const openDM = useCallback((peerName: string) => {
@@ -941,11 +943,10 @@ function RoomInner() {
 
       {/* Input bar */}
       <div className="chat-composer px-5 py-3 bg-dimle-card border-t border-dimle-border">
-        {pendingFile && <div className="flex items-center gap-3 mb-3 p-3 rounded-xl border border-dimle-border" aria-label="Attachment draft">
-          {previewUrl && <img src={previewUrl} alt="Attachment preview" className="max-w-[120px] max-h-[100px] rounded-lg object-contain" />}
-          <span className="min-w-0 break-all">{pendingFile.name} · {fmtSize(pendingFile.size)}<small className="block">Not sent yet — add a description and choose Send.</small></span>
-          <button type="button" disabled={sending} onClick={() => setPendingFile(null)} className="ml-auto" aria-label="Remove attachment">Remove</button>
-        </div>}
+        {pendingFiles.length > 0 && <section className="mb-3 p-3 rounded-xl border border-dimle-border max-h-60 overflow-auto" aria-label="Attachment draft">
+          <p className="text-sm mb-2">{pendingFiles.length}/5 files · Not sent yet — add a description and choose Send. Maximum 100 MB total.</p>
+          {pendingFiles.map((file, index) => <AttachmentDraftItem key={`${index}-${file.name}-${file.lastModified}`} file={file} disabled={sending} onRemove={() => setPendingFiles(current => current.filter((_, i) => i !== index))} />)}
+        </section>}
         <label className="flex items-center gap-2 mb-2 text-sm">To (visible to everyone in this room)
           <select aria-label="Recipient" value={recipient} disabled={sending} onChange={(e) => setRecipient(e.target.value)} className="bg-dimle-surface border border-dimle-border rounded p-1">
             <option value="">Everyone</option>
@@ -956,11 +957,11 @@ function RoomInner() {
         <div className="flex items-center gap-2">
         <input
           type="file"
+          multiple
           ref={fileInputRef}
           className="hidden"
           onChange={(e) => {
-            const file = e.target.files?.[0];
-            if (file) selectFile(file);
+            selectFiles(Array.from(e.target.files || []));
             e.target.value = "";
           }}
         />
@@ -982,7 +983,7 @@ function RoomInner() {
           maxLength={1000}
           onChange={(e) => setMsgInput(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && sendMessage()}
-          placeholder={pendingFile ? "Describe this attachment…" : "Type a message…"}
+          placeholder={pendingFiles.length ? "Describe these attachments…" : "Type a message…"}
           autoComplete="off"
           className="min-w-0 flex-1 py-3 px-4 border border-dimle-border rounded-xl bg-dimle-surface text-dimle-text-primary outline-none focus:border-dimle-accent focus:ring-2 focus:ring-dimle-accent-light placeholder:text-dimle-text-muted transition-colors"
         />

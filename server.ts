@@ -5,7 +5,8 @@ import next from "next";
 import path from "path";
 import multer from "multer";
 import { decodeAttachmentMessage, addressedMessage } from "./src/lib/attachment-message";
-import { createUploadParser } from "./src/lib/upload-parser";
+import { createUploadParser, createBatchUploadParser } from "./src/lib/upload-parser";
+import { validateAttachmentBatch } from "./src/lib/attachment-batch";
 import crypto from "crypto";
 import fs from "fs";
 import { and, asc, eq, desc, gt } from "drizzle-orm";
@@ -369,9 +370,10 @@ async function main() {
   });
 
   const uploadMiddleware = createUploadParser(storage, MAX_FILE_SIZE);
+  const batchUploadMiddleware = createBatchUploadParser(storage, MAX_FILE_SIZE);
 
   expressApp.post(
-    "/api/upload",
+    ["/api/upload", "/api/uploads"],
     async (req, res, nxt) => {
       const rawRoomId = req.headers["x-room-id"];
       const socketId = req.headers["x-socket-id"];
@@ -411,28 +413,34 @@ async function main() {
         return res.status(429).json({ error: "Too many uploads. Try again later." });
       }
     },
-    uploadMiddleware,
+    (req, res, next) => (req.path === "/api/uploads" ? batchUploadMiddleware : uploadMiddleware)(req, res, next),
     async (req, res) => {
-      if (!req.file) return res.status(400).json({ error: "No file" });
-      const token = (req as express.Request & { _uploadToken: string })._uploadToken;
-      const file = {
-        url: `/uploads/${token}/${req.file.filename}`,
-        name: req.file.originalname,
-        size: req.file.size,
-        mime: req.file.mimetype || "application/octet-stream",
+      const files = req.file ? [req.file] : Array.isArray(req.files) ? req.files : [];
+      const cleanup = () => Promise.all(files.map(file => fs.promises.unlink(file.path).catch(() => {})));
+      try { validateAttachmentBatch(files); }
+      catch (error) {
+        await cleanup();
+        return res.status(files.length ? 413 : 400).json({ error: (error as Error).message });
+      }
+      const attachments = files.map(file => ({
+        url: `/uploads/${path.basename(file.destination)}/${file.filename}`,
+        name: file.originalname, size: file.size,
+        mime: file.mimetype || "application/octet-stream",
+      }));
+      const payload = { ...attachments[0],
+        ...(req.path === "/api/uploads" ? { attachments } : {}),
         message: addressedMessage(res.locals.uploadDescription.caption, res.locals.uploadDescription.recipient),
       };
       try {
-        // Authenticate before accepting bytes; then publish independently of
-        // the socket's lifetime (iOS may sleep while the HTTP upload finishes).
+        // One database row / broadcast for the complete batch, never a partial message.
         const { roomId, username } = res.locals.uploadIdentity;
-        const message = await saveMessage(roomId, username, "file", JSON.stringify(file));
+        const message = await saveMessage(roomId, username, "file", JSON.stringify(payload));
         io.to(roomId).emit("chat-file", message);
-        res.json({ ...file, message });
+        res.json({ ...payload, message });
       } catch (err) {
         console.error("upload persistence error:", err);
-        fs.promises.unlink(req.file.path).catch(() => {});
-        res.status(500).json({ error: "Could not save the attachment. Please try again." });
+        await cleanup();
+        res.status(500).json({ error: "Could not save the attachments. Please try again." });
       }
     }
   );

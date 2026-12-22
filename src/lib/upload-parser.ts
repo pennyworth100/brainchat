@@ -13,3 +13,9 @@ export function createUploadParser(storage: multer.StorageEngine, maxFileSize: n
     fieldNameSize: 100,
   } }).single("file");
 }
+
+/** A separate contract keeps the legacy single-file endpoint strict. */
+export function createBatchUploadParser(storage: multer.StorageEngine, maxFileSize: number) {
+  return multer({ storage, limits: { fileSize: maxFileSize, files: 5, fields: 0,
+    parts: 5, fieldNameSize: 100 } }).array("files", 5);
+}
