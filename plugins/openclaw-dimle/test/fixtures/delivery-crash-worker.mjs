@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { CursorStore } from '../../src/cursor-store.js';
 import { DeliveryStore } from '../../src/delivery-store.js';
-import { pollRoomOnce } from '../../src/monitor.js';
+import { pollRoomOnce, runDimleMonitor } from '../../src/monitor.js';
 
 const [file, mode] = process.argv.slice(2);
 const root = path.dirname(file);
@@ -12,7 +12,7 @@ const pause = async () => {
   await new Promise(() => { setInterval(() => {}, 1000); });
 };
 try {
-  const result = await pollRoomOnce({
+  const options = {
     roomId: 'fixture-crash', ownUsername: 'Alfred', cursorStore: new CursorStore(file),
     client: { getMessages: async () => [{ id: 11, username: 'Max', message: 'synthetic' }] },
     dispatch: async event => {
@@ -27,7 +27,21 @@ try {
       });
       if (mode === 'sent') await pause();
     },
-  });
+  };
+  let result;
+  if (mode === 'isolated') {
+    const controller = new AbortController();
+    const polls = [];
+    const errors = [];
+    await runDimleMonitor({
+      ...options, rooms: ['fixture-crash', 'fixture-healthy'], signal: controller.signal,
+      onPoll: (roomId, value) => polls.push({ roomId, ...value }),
+      onPollError: error => { errors.push(error.message); controller.abort(); },
+    });
+    result = { polls, errors };
+  } else {
+    result = await pollRoomOnce(options);
+  }
   process.send({ result }, () => process.disconnect());
 } catch (error) {
   process.send({ error: error.message }, () => process.disconnect());

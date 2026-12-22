@@ -103,6 +103,27 @@ for (const status of ["sent", "sending"]) {
         assert.equal((await fence()).status, status);
         assert.equal(await new CursorStore(file).get("fixture-crash"), status === "sent" ? 11 : 10);
       }
+      if (status === "sending") {
+        // A blocked room comes first; the same event ID in another room is independent.
+        await new CursorStore(file).set("fixture-healthy", 10);
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const isolated = worker(t, file, "isolated", "delivery-crash-worker.mjs");
+          assert.deepEqual(await isolated.message, { result: {
+            polls: [{ roomId: "fixture-healthy", bootstrapped: false,
+              processed: attempt === 0 ? 1 : 0, cursor: 11 }],
+            errors: ["Uncertain delivery; manual reconciliation required"],
+          } });
+          assert.deepEqual(await isolated.exited, [0, null]);
+          assert.equal(await effects(), "11\n11\n");
+          assert.equal(await fs.readFile(fenceFile, "utf8"), originalFence);
+          const cursors = new CursorStore(file);
+          assert.equal(await cursors.get("fixture-crash"), 10);
+          assert.equal(await cursors.get("fixture-healthy"), 11);
+          const healthyFence = JSON.parse(await fs.readFile(path.join(directory,
+            "replies/reply-fixture-healthy-11-0.json"), "utf8"));
+          assert.equal(healthyFence.status, "sent");
+        }
+      }
     } finally {
       t.after(() => fs.rm(directory, { recursive: true, force: true }));
     }

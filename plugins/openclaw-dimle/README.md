@@ -44,3 +44,9 @@ The 3.0.67 regression retries changed reply text in two fresh processes for each
 fence state. Both attempts must fail closed with byte-identical fence and cursor
 files and no additional synthetic effect. Subsequent original-text retries still
 follow the `sent`/`sending` behavior above; no automatic reconciliation is implied.
+
+The 3.0.68 regression runs the production monitor in two fresh processes after
+an uncertain-send SIGKILL. The blocked room is polled first; a second room with
+the same event ID still advances and sends once, while the first room's fence
+and cursor remain unchanged. This is local room-state isolation, not live
+access-control or multi-agent acceptance.
