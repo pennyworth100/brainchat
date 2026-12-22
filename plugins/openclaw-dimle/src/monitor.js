@@ -1,3 +1,4 @@
+import {DeliveryPendingError} from './delivery-pending.js';
 import {contextMessage} from './message-context.js';
 const DEFAULT_POLL_MS = 1000;
 
@@ -59,15 +60,24 @@ export async function runDimleMonitor(options) {
   const { rooms, signal, log } = options;
   const pollMs = Math.max(500, options.pollMs || DEFAULT_POLL_MS);
   let consecutiveFailures = 0;
+  const pendingRooms = new Set();
   while (!signal.aborted) {
     const failures = [];
     for (const roomId of rooms) {
       if (signal.aborted) break;
       try {
         const result = await pollRoomOnce({ ...options, roomId });
+        pendingRooms.delete(roomId);
         options.onPoll?.(roomId, result);
       } catch (error) {
-        failures.push({ roomId, error });
+        if (error instanceof DeliveryPendingError) {
+          if (!pendingRooms.has(roomId)) log?.info?.(`Dimle delivery pending in room ${roomId}; polling retained task`);
+          pendingRooms.add(roomId);
+          options.onPollPending?.(roomId);
+        } else {
+          pendingRooms.delete(roomId);
+          failures.push({ roomId, error });
+        }
       }
     }
     // Report after the round so another room's success cannot hide a failure.

@@ -1,3 +1,4 @@
+import {DeliveryPendingError} from '../../plugins/openclaw-dimle/src/delivery-pending.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { JsonRpcTransportFactory } from '@a2a-js/sdk/client';
@@ -53,7 +54,7 @@ export class RoomA2AAdapter {
    if([TaskState.TASK_STATE_SUBMITTED,TaskState.TASK_STATE_WORKING].includes(result.status.state)){
     result=await this.transport.getTask({id:result.id});state={...state,result};await save(file,state);
    }
-   if([TaskState.TASK_STATE_SUBMITTED,TaskState.TASK_STATE_WORKING].includes(result.status.state))throw Error('A2A task pending');
+   if([TaskState.TASK_STATE_SUBMITTED,TaskState.TASK_STATE_WORKING].includes(result.status.state))throw new DeliveryPendingError();
    if(![TaskState.TASK_STATE_COMPLETED,TaskState.TASK_STATE_INPUT_REQUIRED].includes(result.status.state))throw Error('A2A task did not complete successfully');
   }
   const parts=result.status?(result.artifacts||[]).flatMap(a=>a.parts||[]).concat(result.status.state===TaskState.TASK_STATE_INPUT_REQUIRED?(result.status.message?.parts||[]):[]):result.parts||[];
