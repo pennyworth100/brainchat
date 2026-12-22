@@ -176,6 +176,19 @@ async function main() {
     assert.equal(history.filter((m) => m.id === result.message.id).length, 1);
     console.log("PASS PDF upload/download byte match; HTTP response/live/history produce one message");
 
+    // A caption and addressee are part of the SAME persisted file message.
+    const captioned = await uploadRoomFile(new File(["caption test"], "caption.txt"), roomId, session, request,
+      { caption: "Opis zdjęcia 🦇", recipient: "legacy-desktop" });
+    assert.equal(captioned.message.message, "@legacy-desktop Opis zdjęcia 🦇");
+    await session.sync();
+    const recovered = history.filter((m) => m.id === captioned.message.id);
+    assert.equal(recovered.length, 1);
+    assert.equal(recovered[0].message, captioned.message.message);
+    assert.equal(recovered[0].name, "caption.txt");
+    await assert.rejects(uploadRoomFile(new File(["not sent"], "rejected.txt"), roomId, session, request,
+      { caption: "no foreign recipient", recipient: "not-in-this-room" }), /Recipient is no longer/);
+    console.log("PASS one captioned addressed attachment survives history; absent recipient rejected");
+
     // Harmless consecutive dots are not parent-directory path segments.
     for (const name of ["report..txt", "report...txt", "report..final.txt"]) {
       const contents = "attachment: " + name;

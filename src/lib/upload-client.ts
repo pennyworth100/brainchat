@@ -1,14 +1,18 @@
 import type { ChatMessage, RoomSession } from "./room-session";
 
+import { encodeAttachmentMessage, type AttachmentMessage } from "./attachment-message";
+
 export const MAX_FILE_SIZE = 100 * 1024 * 1024;
 
 export async function uploadRoomFile(
   file: File,
   roomId: string,
   session: Pick<RoomSession, "sync" | "reconnect">,
-  request: typeof fetch = fetch
+  request: typeof fetch = fetch,
+  description: AttachmentMessage = { caption: "", recipient: "" }
 ): Promise<{ message: ChatMessage }> {
   if (file.size > MAX_FILE_SIZE) throw new Error("File is too large (maximum 100 MB).");
+  const metadata = encodeAttachmentMessage(description);
   let socketId = await session.sync();
   // Only retry a rejected authentication request: it cannot have saved a file.
   // Never retry ambiguous network failures, which might already be committed.
@@ -20,7 +24,7 @@ export async function uploadRoomFile(
       form.append("file", file);
       const response = await request("/api/upload", {
         method: "POST",
-        headers: { "x-room-id": roomId, "x-socket-id": socketId },
+        headers: { "x-room-id": roomId, "x-socket-id": socketId, "x-dimle-message": metadata },
         body: form,
         signal: controller.signal,
       });

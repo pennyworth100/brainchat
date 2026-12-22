@@ -4,6 +4,7 @@ import { Server, type Socket } from "socket.io";
 import next from "next";
 import path from "path";
 import multer from "multer";
+import { decodeAttachmentMessage, addressedMessage } from "./src/lib/attachment-message";
 import { createUploadParser } from "./src/lib/upload-parser";
 import crypto from "crypto";
 import fs from "fs";
@@ -387,6 +388,15 @@ async function main() {
       if (!users?.has(socketId) || !activeSocket?.rooms.has(roomId)) {
         return res.status(401).json({ error: "Join the room before uploading" });
       }
+      try {
+        const description = decodeAttachmentMessage(req.headers["x-dimle-message"]);
+        if (description.recipient && ![...users.values()].includes(description.recipient)) {
+          return res.status(400).json({ error: "Recipient is no longer in this room. Choose a recipient again." });
+        }
+        res.locals.uploadDescription = description;
+      } catch {
+        return res.status(400).json({ error: "Invalid attachment description" });
+      }
       res.locals.uploadIdentity = { roomId, username: users.get(socketId)! };
       try {
         await uploadLimiter.consume(`${req.ip || "unknown"}:${socketId}`);
@@ -410,6 +420,7 @@ async function main() {
         name: req.file.originalname,
         size: req.file.size,
         mime: req.file.mimetype || "application/octet-stream",
+        message: addressedMessage(res.locals.uploadDescription.caption, res.locals.uploadDescription.recipient),
       };
       try {
         // Authenticate before accepting bytes; then publish independently of

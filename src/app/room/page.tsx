@@ -16,7 +16,8 @@ import { isValidRoomId, normalizeRoomId } from "@/lib/room-id";
 import { createRoomSession, mergeMessages, type ChatMessage, type ConnectionState, type RoomSession } from "@/lib/room-session";
 import { roomDocumentTitle, roomNotificationBody, shouldNotifyRoomMessage } from "@/lib/room-notifications";
 import { APP_VERSION } from "@/lib/app-version";
-import { uploadRoomFile } from "@/lib/upload-client";
+import { addressedMessage } from "@/lib/attachment-message";
+import { MAX_FILE_SIZE, uploadRoomFile } from "@/lib/upload-client";
 import { sendPrivateMessage } from "@/lib/private-message-client";
 
 // ── Types ───────────────────────────────────────────────────────────────────
@@ -168,6 +169,7 @@ function MessageBubble({
               </a>
             </div>
           )}
+          {msg.message && <p className="mt-2 whitespace-pre-wrap break-words text-dimle-text-primary">{msg.message}</p>}
           <span className="block text-right text-[0.7rem] text-dimle-text-muted mt-1 select-none">
             {fmtTs(msg.ts)}
           </span>
@@ -360,6 +362,15 @@ function RoomInner() {
   const [passwordInput, setPasswordInput] = useState("");
   const [joinError, setJoinError] = useState("");
   const [msgInput, setMsgInput] = useState("");
+  const [pendingFile, setPendingFile] = useState<File | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [recipient, setRecipient] = useState("");
+  useEffect(() => {
+    if (!pendingFile?.type.startsWith("image/")) { setPreviewUrl(null); return; }
+    const url = URL.createObjectURL(pendingFile);
+    setPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [pendingFile]);
   const [userCount, setUserCount] = useState(0);
   const [userList, setUserList] = useState<string[]>([]);
   const [showParticipants, setShowParticipants] = useState(false);
@@ -603,19 +614,36 @@ function RoomInner() {
     });
   }, [usernameInput, passwordInput, roomId]);
 
+  const selectFile = useCallback((file: File) => {
+    if (sendingRef.current) return;
+    if (file.size > MAX_FILE_SIZE) {
+      setTimeline((prev) => [...prev, { kind: "sys", text: "File is too large (maximum 100 MB).", id: getId() }]);
+      return;
+    }
+    setPendingFile(file);
+    msgInputRef.current?.focus();
+  }, []);
+
   const sendMessage = useCallback(async () => {
-    const msg = msgInput.trim();
+    const msg = addressedMessage(msgInput, recipient);
     const session = sessionRef.current;
     const socket = socketRef.current;
-    if (!msg || !username || !session || !socket || sendingRef.current) return;
+    if ((!msgInput.trim() && !pendingFile) || !username || !roomId || !session || !socket || sendingRef.current) return;
     sendingRef.current = true;
     setSending(true);
     try {
-      await session.sync();
-      const result = await socket.timeout(10_000).emitWithAck("send-message", { roomId, message: msg });
-      if (result.error) throw new Error(result.error);
-      receiveMessages([result.message]);
-      setMsgInput((current) => current === msgInput ? "" : current);
+      if (recipient && !userList.includes(recipient)) throw new Error("Recipient is no longer in this room. Choose a recipient again.");
+      if (pendingFile) {
+        const data = await uploadRoomFile(pendingFile, roomId, session, fetch, { caption: msgInput, recipient });
+        receiveMessages([data.message]);
+        setPendingFile(null);
+      } else {
+        await session.sync();
+        const result = await socket.timeout(10_000).emitWithAck("send-message", { roomId, message: msg });
+        if (result.error) throw new Error(result.error);
+        receiveMessages([result.message]);
+      }
+      setMsgInput("");
     } catch (err) {
       setTimeline((prev) => [...prev, { kind: "sys", text: err instanceof Error && err.message !== "operation has timed out"
         ? err.message : "Delivery not confirmed. Check the chat before retrying; your draft is kept.", id: getId() }]);
@@ -624,40 +652,16 @@ function RoomInner() {
       sendingRef.current = false;
       setSending(false);
     }
-  }, [msgInput, username, roomId, receiveMessages]);
-
-  const uploadFile = useCallback(
-    async (file: File) => {
-      const session = sessionRef.current;
-      if (!username || !file || !roomId || !session) return;
-      const uploadId = getId();
-      setTimeline((prev) => [...prev, { kind: "uploading", name: file.name, id: uploadId }]);
-      try {
-        const data = await uploadRoomFile(file, roomId, session);
-        // The server persists + broadcasts before returning. No second socket
-        // send is needed, so a disconnect cannot strand an uploaded attachment.
-        setTimeline((prev) => prev.filter((item) => item.id !== uploadId));
-        receiveMessages([data.message]);
-      } catch (err) {
-        const reason = err instanceof Error ? err.message : "Please try again.";
-        setTimeline((prev) => prev.map((item) => item.id === uploadId
-          ? { kind: "sys" as const, text: `Upload failed: ${file.name} — ${reason}`, id: uploadId }
-          : item));
-      } finally {
-        session.sync().catch(() => {});
-      }
-    },
-    [username, roomId, receiveMessages]
-  );
+  }, [msgInput, recipient, pendingFile, userList, username, roomId, receiveMessages]);
 
   const handleDrop = useCallback(
     (e: DragEvent) => {
       e.preventDefault();
       setDragOver(false);
       const file = e.dataTransfer.files[0];
-      if (file) uploadFile(file);
+      if (file) selectFile(file);
     },
-    [uploadFile]
+    [selectFile]
   );
 
   const handlePaste = useCallback(
@@ -669,12 +673,12 @@ function RoomInner() {
         if (item.kind === "file") {
           e.preventDefault();
           const file = item.getAsFile();
-          if (file) uploadFile(file);
+          if (file) selectFile(file);
           break;
         }
       }
     },
-    [username, uploadFile]
+    [username, selectFile]
   );
 
   const openDM = useCallback((peerName: string) => {
@@ -936,20 +940,33 @@ function RoomInner() {
       </div>
 
       {/* Input bar */}
-      <div className="chat-composer flex items-center gap-2 px-5 py-3 bg-dimle-card border-t border-dimle-border">
+      <div className="chat-composer px-5 py-3 bg-dimle-card border-t border-dimle-border">
+        {pendingFile && <div className="flex items-center gap-3 mb-3 p-3 rounded-xl border border-dimle-border" aria-label="Attachment draft">
+          {previewUrl && <img src={previewUrl} alt="Attachment preview" className="max-w-[120px] max-h-[100px] rounded-lg object-contain" />}
+          <span className="min-w-0 break-all">{pendingFile.name} · {fmtSize(pendingFile.size)}<small className="block">Not sent yet — add a description and choose Send.</small></span>
+          <button type="button" disabled={sending} onClick={() => setPendingFile(null)} className="ml-auto" aria-label="Remove attachment">Remove</button>
+        </div>}
+        <label className="flex items-center gap-2 mb-2 text-sm">To (visible to everyone in this room)
+          <select aria-label="Recipient" value={recipient} disabled={sending} onChange={(e) => setRecipient(e.target.value)} className="bg-dimle-surface border border-dimle-border rounded p-1">
+            <option value="">Everyone</option>
+            {recipient && !userList.includes(recipient) && <option value={recipient}>{recipient} (offline)</option>}
+            {[...new Set(userList)].filter((name) => name !== username).map((name) => <option key={name} value={name}>{name}</option>)}
+          </select>
+        </label>
+        <div className="flex items-center gap-2">
         <input
           type="file"
           ref={fileInputRef}
           className="hidden"
           onChange={(e) => {
             const file = e.target.files?.[0];
-            if (file) uploadFile(file);
+            if (file) selectFile(file);
             e.target.value = "";
           }}
         />
         <button
           onClick={() => fileInputRef.current?.click()}
-          disabled={connectionState !== "ready"}
+          disabled={connectionState !== "ready" || sending}
           title="Attach file"
           aria-label="Attach file"
           className="shrink-0 w-[42px] h-[42px] border border-dimle-border rounded-xl bg-dimle-surface text-dimle-text-secondary text-xl flex items-center justify-center hover:bg-dimle-border transition-colors"
@@ -961,11 +978,13 @@ function RoomInner() {
           type="text"
           aria-label="Message"
           value={msgInput}
+          disabled={sending}
+          maxLength={1000}
           onChange={(e) => setMsgInput(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && sendMessage()}
-          placeholder="Type a message…"
+          onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && sendMessage()}
+          placeholder={pendingFile ? "Describe this attachment…" : "Type a message…"}
           autoComplete="off"
-          className="flex-1 py-3 px-4 border border-dimle-border rounded-xl bg-dimle-surface text-dimle-text-primary outline-none focus:border-dimle-accent focus:ring-2 focus:ring-dimle-accent-light placeholder:text-dimle-text-muted transition-colors"
+          className="min-w-0 flex-1 py-3 px-4 border border-dimle-border rounded-xl bg-dimle-surface text-dimle-text-primary outline-none focus:border-dimle-accent focus:ring-2 focus:ring-dimle-accent-light placeholder:text-dimle-text-muted transition-colors"
         />
         <button
           onClick={sendMessage}
@@ -974,6 +993,8 @@ function RoomInner() {
         >
           {sending ? "Sending…" : "Send"}
         </button>
+      </div>
+
       </div>
 
       {/* DM Panels */}
