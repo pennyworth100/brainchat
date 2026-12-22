@@ -29,3 +29,13 @@ Connected status means successful polling, not merely a started process.
 stateDir holds private cursor/reply records and must survive restarts.
 Legacy safety prioritizes avoiding duplicate sends over blindly retrying uncertain operations.
 npm test runs local regressions. Application code and production deployment are unchanged.
+
+## Process-crash coverage (3.0.66)
+`test/process-restart.test.mjs` kills a child with SIGKILL after a durable
+synthetic effect but before cursor advancement, then starts two fresh processes.
+With a `sent` reply fence, replay with the same delivery ID and text reuses the
+stored result and advances the cursor without repeating the effect. With a
+`sending` fence, replay fails closed for manual reconciliation and leaves the
+cursor unchanged. This checks the production CursorStore/DeliveryStore locally,
+not HTTP delivery, SDK inference, power-loss durability, or live exactly-once
+execution. Inference may run again; changed reply text also requires reconciliation.

@@ -7,8 +7,8 @@ import { fork } from "node:child_process";
 import { once } from "node:events";
 import { CursorStore } from "../src/cursor-store.js";
 
-function worker(t, file, mode) {
-  const child = fork(new URL("./fixtures/crash-worker.mjs", import.meta.url), [file, mode],
+function worker(t, file, mode, fixture = "crash-worker.mjs") {
+  const child = fork(new URL(`./fixtures/${fixture}`, import.meta.url), [file, mode],
     { stdio: ["ignore", "ignore", "inherit", "ipc"] });
   const exited = once(child, "exit");
   const message = Promise.race([
@@ -57,3 +57,39 @@ test("SIGKILL preserves committed progress and a new process catches up pending 
     t.after(() => fs.rm(directory, { recursive: true, force: true }));
   }
 });
+
+// Characterize the two send/cursor crash windows using the production stores.
+for (const status of ["sent", "sending"]) {
+  test(`SIGKILL after effect with ${status} fence never blindly repeats the effect`, {
+    skip: process.platform === "win32", timeout: 15000,
+  }, async t => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), "dimle-delivery-crash-"));
+    const file = path.join(directory, "cursors.json");
+    const effects = () => fs.readFile(path.join(directory, "effects.log"), "utf8");
+    const fence = () => fs.readFile(path.join(directory, "replies/reply-fixture-crash-11-0.json"), "utf8").then(JSON.parse);
+    try {
+      await new CursorStore(file).set("fixture-crash", 10);
+      const paused = worker(t, file, status, "delivery-crash-worker.mjs");
+      assert.deepEqual(await paused.message, { paused: status });
+      assert.equal(await effects(), "11\n");
+      assert.equal((await fence()).status, status);
+      assert.equal(await new CursorStore(file).get("fixture-crash"), 10);
+      assert.equal(paused.child.kill("SIGKILL"), true);
+      assert.deepEqual(await paused.exited, [null, "SIGKILL"]);
+
+      // Two fresh processes prove the fence survives and remains effective.
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const resumed = worker(t, file, "resume", "delivery-crash-worker.mjs");
+        assert.deepEqual(await resumed.message, status === "sent"
+          ? { result: { bootstrapped: false, processed: attempt === 0 ? 1 : 0, cursor: 11 } }
+          : { error: "Uncertain delivery; manual reconciliation required" });
+        assert.deepEqual(await resumed.exited, [0, null]);
+        assert.equal(await effects(), "11\n");
+        assert.equal((await fence()).status, status);
+        assert.equal(await new CursorStore(file).get("fixture-crash"), status === "sent" ? 11 : 10);
+      }
+    } finally {
+      t.after(() => fs.rm(directory, { recursive: true, force: true }));
+    }
+  });
+}
