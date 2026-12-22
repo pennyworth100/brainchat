@@ -259,3 +259,51 @@ test("denied first room does not starve the next room or lose durable cursors", 
   assert.deepEqual(delivered, [[rooms[1], 11], [rooms[0], 11]]);
   for (const room of rooms) assert.equal(await new CursorStore(file).get(room), 11);
 });
+
+test("failed dispatch in first room preserves partial progress while next room completes", async (t) => {
+  const file = await fixture(t);
+  const rooms = ["fixture-room-retry", "fixture-room-healthy"];
+  const store = new CursorStore(file);
+  for (const room of rooms) await store.set(room, 10);
+  const controller = new AbortController();
+  const deadline = setTimeout(() => controller.abort(), 1500);
+  t.after(() => { clearTimeout(deadline); controller.abort(); });
+  const failure = new Error("fixture dispatch unavailable");
+  const delivered = [];
+  const attempts = [];
+  const errors = [];
+  let fail = true;
+  const options = {
+    ownUsername: "Alfred", cursorStore: store,
+    client: { getMessages: async () => [
+      { id: 11, username: "Max", message: "first" },
+      { id: 12, username: "Max", message: "second" },
+    ] },
+    dispatch: async event => {
+      const key = [event.roomId, event.id];
+      attempts.push(key);
+      if (fail && event.roomId === rooms[0] && event.id === 12) throw failure;
+      delivered.push(key);
+    },
+  };
+  await runDimleMonitor({
+    ...options, rooms, signal: controller.signal, pollMs: 500,
+    onPollError: error => errors.push(error),
+    onPoll: room => { if (room === rooms[1]) controller.abort(); },
+  });
+  assert.deepEqual(errors, [failure]);
+  assert.deepEqual(delivered, [[rooms[0], 11], [rooms[1], 11], [rooms[1], 12]]);
+  const restored = new CursorStore(file);
+  assert.equal(await restored.get(rooms[0]), 11);
+  assert.equal(await restored.get(rooms[1]), 12);
+  fail = false;
+  for (const roomId of rooms) await pollRoomOnce({ ...options, roomId, cursorStore: restored });
+  assert.deepEqual(delivered, [[rooms[0], 11], [rooms[1], 11], [rooms[1], 12], [rooms[0], 12]]);
+  assert.deepEqual(attempts, [[rooms[0], 11], [rooms[0], 12], [rooms[1], 11], [rooms[1], 12], [rooms[0], 12]]);
+  for (const roomId of rooms) {
+    const result = await pollRoomOnce({ ...options, roomId, cursorStore: new CursorStore(file) });
+    assert.equal(result.processed, 0);
+    assert.equal(result.cursor, 12);
+  }
+  assert.equal(attempts.length, 5);
+});
