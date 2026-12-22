@@ -178,3 +178,41 @@ test("equal message IDs in two rooms remain independent across store recreation"
   }
   assert.deepEqual(delivered, rooms.map(room => [room, 11, `pending in ${room}`]));
 });
+
+test("filtered bot traffic stays committed when addressed dispatch fails across restart", async (t) => {
+  const file = await fixture(t);
+  await new CursorStore(file).set("fixture-room-a", 10);
+  const events = [
+    { id: 10, username: "Max", message: "committed" },
+    { id: 11, username: "aLfReD", message: "Alfred self" },
+    { id: 12, username: "ALFRED (AI)", message: "Alfred alias" },
+    { id: 13, username: "Max", message: "ordinary context" },
+    { id: 14, username: "Max", message: "  /Alfred command" },
+    { id: 15, username: "Max", message: "Alfredzie, retry this" },
+  ];
+  const fetchedCursors = [];
+  const options = {
+    roomId: "fixture-room-a", ownUsername: "Alfred", ownAliases: ["Alfred (AI)"],
+    mentionPattern: "\\bAlfred(?:zie)?\\b", legacyApi: true,
+    client: { getMessages: async (_, cursor) => {
+      fetchedCursors.push(cursor);
+      return events;
+    } },
+  };
+  const attempts = [];
+  await assert.rejects(pollRoomOnce({
+    ...options, cursorStore: new CursorStore(file),
+    dispatch: async event => { attempts.push(event.id); throw new Error("fixture unavailable"); },
+  }), /fixture unavailable/);
+  assert.deepEqual(attempts, [15]);
+  assert.equal(await new CursorStore(file).get("fixture-room-a"), 14);
+  const delivered = [];
+  const dispatch = async event => delivered.push(event.id);
+  assert.deepEqual(await pollRoomOnce({ ...options, cursorStore: new CursorStore(file), dispatch }),
+    { bootstrapped: false, processed: 1, cursor: 15 });
+  assert.deepEqual(await pollRoomOnce({ ...options, cursorStore: new CursorStore(file), dispatch }),
+    { bootstrapped: false, processed: 0, cursor: 15 });
+  assert.deepEqual(delivered, [15]);
+  assert.deepEqual(fetchedCursors, [10, 14, 15]);
+  assert.equal(await new CursorStore(file).get("fixture-room-a"), 15);
+});
