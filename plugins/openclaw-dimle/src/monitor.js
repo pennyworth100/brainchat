@@ -16,7 +16,7 @@ export function messageText(event) {
   return `[${event.type || "event"}]`;
 }
 
-export async function pollRoomOnce({ roomId, ownUsername, ownAliases = [], mentionPattern, legacyApi = false, client, cursorStore, dispatch }) {
+export async function pollRoomOnce({ roomId, ownUsername, ownAliases = [], mentionPattern, legacyApi = false, client, cursorStore, dispatch, signal }) {
   const savedCursor = await cursorStore.get(roomId);
   const events = (await client.getMessages(roomId, savedCursor ?? 0))
     .filter((event) => Number.isSafeInteger(event.id))
@@ -34,6 +34,8 @@ export async function pollRoomOnce({ roomId, ownUsername, ownAliases = [], menti
   let cursor = savedCursor;
   let processed = 0;
   for (const event of events) {
+    // Finish and persist an in-flight dispatch, but leave the next event for restart.
+    if (signal?.aborted) break;
     if (event.id <= cursor) continue;
     const self = [ownUsername,...ownAliases].some(n=>n.toLocaleLowerCase()===String(event.username).toLocaleLowerCase());
     const text=messageText(event);

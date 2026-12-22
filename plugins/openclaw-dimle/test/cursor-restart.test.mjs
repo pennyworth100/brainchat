@@ -307,3 +307,33 @@ test("failed dispatch in first room preserves partial progress while next room c
   }
   assert.equal(attempts.length, 5);
 });
+
+test("stop during dispatch commits only the in-flight event and leaves the rest for restart", async (t) => {
+  const file = await fixture(t);
+  const roomId = "fixture-room-stop";
+  await new CursorStore(file).set(roomId, 10);
+  const controller = new AbortController();
+  const delivered = [];
+  const options = {
+    roomId, ownUsername: "Alfred",
+    client: { getMessages: async () => [
+      { id: 11, username: "Max", message: "in flight" },
+      { id: 12, username: "Max", message: "pending until restart" },
+    ] },
+    dispatch: async event => {
+      delivered.push(event.id);
+      controller.abort();
+    },
+  };
+  assert.deepEqual(await pollRoomOnce({
+    ...options, cursorStore: new CursorStore(file), signal: controller.signal,
+  }), { bootstrapped: false, processed: 1, cursor: 11 });
+  assert.deepEqual(delivered, [11]);
+  assert.equal(await new CursorStore(file).get(roomId), 11);
+  const resumed = { ...options, cursorStore: new CursorStore(file),
+    signal: new AbortController().signal, dispatch: async event => delivered.push(event.id) };
+  assert.deepEqual(await pollRoomOnce(resumed), { bootstrapped: false, processed: 1, cursor: 12 });
+  assert.deepEqual(await pollRoomOnce({ ...resumed, cursorStore: new CursorStore(file) }),
+    { bootstrapped: false, processed: 0, cursor: 12 });
+  assert.deepEqual(delivered, [11, 12]);
+});
