@@ -15,6 +15,7 @@ import { io, type Socket } from "socket.io-client";
 import { isValidRoomId, normalizeRoomId } from "@/lib/room-id";
 import { createRoomSession, mergeMessages, type ChatMessage, type ConnectionState, type RoomSession } from "@/lib/room-session";
 import { roomDocumentTitle, roomNotificationBody, shouldNotifyRoomMessage } from "@/lib/room-notifications";
+import { APP_VERSION } from "@/lib/app-version";
 import { uploadRoomFile } from "@/lib/upload-client";
 import { sendPrivateMessage } from "@/lib/private-message-client";
 
@@ -858,7 +859,7 @@ function RoomInner() {
             )}
           </span>
           <span className="version text-xs text-dimle-text-muted bg-dimle-surface border border-dimle-border px-2 py-0.5 rounded-full font-mono tracking-tight select-none">
-            v3.0.8
+            v{APP_VERSION}
           </span>
         </div>
       </header>
