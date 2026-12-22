@@ -21,6 +21,8 @@ Scope: one existing native Alfred receiver in storm935. No A2A worker, second re
 
 ## Result and stop conditions
 
+Measurement clarification (3.0.70, reviewed by Elon): the cursor is the last processed ID, so for probe ID N the condition is C >= N, not C > N. Check another room's unchanged cursor only if that room already exists and received no events of its own; do not create a room for this trial.
+
 PASS for this trial requires the offline probe to be handled, cursor advancement through its ID, one visible reply across both restarts, continued polling and no loop within both observed windows. This proves bounded observed recovery only: not exactly-once inference, unbounded catch-up, power-loss durability or A2A deployment.
 
 If no reply arrives within 60 seconds of successful polling, record FAIL or BLOCKED with the observed error; do not blindly resend. Stop on history-gap, changed-payload, uncertain-delivery or duplicate/loop evidence. Preserve cursor and delivery fences. A `sending` fence requires manual reconciliation; never delete it or rewind the cursor to obtain PASS.

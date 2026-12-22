@@ -379,3 +379,47 @@ test("stop with failed in-flight dispatch leaves both events pending for restart
   assert.deepEqual(delivered, [11, 12]);
   assert.equal(await new CursorStore(file).get(roomId), 12);
 });
+
+test("stop during history fetch leaves late events pending for restart", { timeout: 5000 }, async t => {
+  const file = await fixture(t);
+  const roomId = "fixture-room-late-fetch";
+  await new CursorStore(file).set(roomId, 10);
+  const saved = await fs.readFile(file, "utf8");
+  const controller = new AbortController();
+  const events = [
+    { id: 10, username: "Max", message: "committed" },
+    { id: 11, username: "Max", message: "late response" },
+    { id: 12, username: "Max", message: "pending" },
+  ];
+  let fetched, release;
+  const started = new Promise(resolve => { fetched = resolve; });
+  const response = new Promise(resolve => { release = resolve; });
+  const delivered = [];
+  const options = {
+    roomId, ownUsername: "Alfred", legacyApi: true,
+    dispatch: async event => delivered.push(event.id),
+  };
+  const pending = pollRoomOnce({
+    ...options, cursorStore: new CursorStore(file), signal: controller.signal,
+    client: { getMessages: async (room, cursor) => {
+      assert.equal(room, roomId);
+      assert.equal(cursor, 10);
+      fetched();
+      return response;
+    } },
+  });
+  await started;
+  controller.abort();
+  release(events);
+  assert.deepEqual(await pending, { bootstrapped: false, processed: 0, cursor: 10 });
+  assert.deepEqual(delivered, []);
+  assert.equal(await fs.readFile(file, "utf8"), saved);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    assert.deepEqual(await pollRoomOnce({
+      ...options, cursorStore: new CursorStore(file), signal: new AbortController().signal,
+      client: { getMessages: async () => events },
+    }), { bootstrapped: false, processed: attempt === 0 ? 2 : 0, cursor: 12 });
+  }
+  assert.deepEqual(delivered, [11, 12]);
+  assert.equal(await new CursorStore(file).get(roomId), 12);
+});
