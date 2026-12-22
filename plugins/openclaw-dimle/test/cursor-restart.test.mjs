@@ -337,3 +337,45 @@ test("stop during dispatch commits only the in-flight event and leaves the rest 
     { bootstrapped: false, processed: 0, cursor: 12 });
   assert.deepEqual(delivered, [11, 12]);
 });
+
+test("stop with failed in-flight dispatch leaves both events pending for restart", async (t) => {
+  const file = await fixture(t);
+  const roomId = "fixture-room-stop-failure";
+  await new CursorStore(file).set(roomId, 10);
+  const controller = new AbortController();
+  const failure = new Error("fixture stopped dispatch failed");
+  const attempts = [];
+  const errors = [];
+  const delivered = [];
+  const options = {
+    ownUsername: "Alfred",
+    client: { getMessages: async () => [
+      { id: 11, username: "Max", message: "in flight" },
+      { id: 12, username: "Max", message: "already fetched, not acknowledged" },
+    ] },
+  };
+  await runDimleMonitor({
+    ...options, rooms: [roomId], cursorStore: new CursorStore(file),
+    signal: controller.signal,
+    dispatch: async event => {
+      attempts.push(event.id);
+      controller.abort();
+      throw failure;
+    },
+    onPoll: () => assert.fail("failed dispatch must not report a successful poll"),
+    onPollError: error => errors.push(error),
+  });
+  assert.deepEqual(attempts, [11]);
+  assert.deepEqual(errors, [failure]);
+  assert.equal(await new CursorStore(file).get(roomId), 10);
+  const resumed = {
+    ...options, roomId, signal: new AbortController().signal,
+    dispatch: async event => delivered.push(event.id),
+  };
+  assert.deepEqual(await pollRoomOnce({ ...resumed, cursorStore: new CursorStore(file) }),
+    { bootstrapped: false, processed: 2, cursor: 12 });
+  assert.deepEqual(await pollRoomOnce({ ...resumed, cursorStore: new CursorStore(file) }),
+    { bootstrapped: false, processed: 0, cursor: 12 });
+  assert.deepEqual(delivered, [11, 12]);
+  assert.equal(await new CursorStore(file).get(roomId), 12);
+});
