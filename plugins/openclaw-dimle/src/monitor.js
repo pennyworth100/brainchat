@@ -22,6 +22,9 @@ export async function pollRoomOnce({ roomId, ownUsername, ownAliases = [], menti
     .filter((event) => Number.isSafeInteger(event.id))
     .sort((left, right) => left.id - right.id);
 
+  // A late fetch must not initialize durable state after the receiver stops.
+  if (signal?.aborted) return { bootstrapped: false, processed: 0, cursor: savedCursor };
+
   if (savedCursor === null) {
     const highWatermark = events.at(-1)?.id ?? 0;
     await cursorStore.set(roomId, highWatermark);

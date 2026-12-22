@@ -423,3 +423,45 @@ test("stop during history fetch leaves late events pending for restart", { timeo
   assert.deepEqual(delivered, [11, 12]);
   assert.equal(await new CursorStore(file).get(roomId), 12);
 });
+
+test("stop during initial history fetch does not bootstrap or modify another room", { timeout: 5000 }, async t => {
+  const file = await fixture(t);
+  const roomId = "fixture-room-first-fetch";
+  await new CursorStore(file).set("fixture-room-existing", 70);
+  const saved = await fs.readFile(file, "utf8");
+  const controller = new AbortController();
+  let fetched, release;
+  const started = new Promise(resolve => { fetched = resolve; });
+  const response = new Promise(resolve => { release = resolve; });
+  const events = [{ id: 11, username: "Max", message: "initial history" }];
+  const delivered = [];
+  const options = {
+    roomId, ownUsername: "Alfred",
+    dispatch: async event => delivered.push(event.id),
+  };
+  const pending = pollRoomOnce({
+    ...options, cursorStore: new CursorStore(file), signal: controller.signal,
+    client: { getMessages: async (room, cursor) => {
+      assert.equal(room, roomId);
+      assert.equal(cursor, 0);
+      fetched();
+      return response;
+    } },
+  });
+  await started;
+  controller.abort();
+  release(events);
+  assert.deepEqual(await pending, { bootstrapped: false, processed: 0, cursor: null });
+  assert.equal(await fs.readFile(file, "utf8"), saved);
+  assert.equal(await new CursorStore(file).get(roomId), null);
+  assert.deepEqual(delivered, []);
+  // Restart retains the existing first-start policy: baseline history, not replay it.
+  assert.deepEqual(await pollRoomOnce({
+    ...options, cursorStore: new CursorStore(file),
+    client: { getMessages: async () => events },
+  }), { bootstrapped: true, processed: 0, cursor: 11 });
+  const restored = new CursorStore(file);
+  assert.equal(await restored.get(roomId), 11);
+  assert.equal(await restored.get("fixture-room-existing"), 70);
+  assert.deepEqual(delivered, []);
+});
