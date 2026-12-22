@@ -1,3 +1,4 @@
+import {contextMessage} from './message-context.js';
 const DEFAULT_POLL_MS = 1000;
 
 function wait(ms, signal) {
@@ -45,7 +46,7 @@ export async function pollRoomOnce({ roomId, ownUsername, ownAliases = [], menti
     const addressed = !mentionPattern || new RegExp(mentionPattern,'iu').test(text);
     if (!self && addressed && !text.trimStart().startsWith('/')) {
       await dispatch({ ...event, roomId, message: text,
-        recentContext: events.filter(e=>e.id<event.id).slice(-20).map(e=>({id:e.id,username:e.username,message:messageText(e).slice(0,2000)})) });
+        recentContext: events.filter(e=>e.id<event.id).slice(-20).map(contextMessage) });
       processed += 1;
     }
     cursor = event.id;

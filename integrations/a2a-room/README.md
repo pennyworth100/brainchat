@@ -6,6 +6,12 @@ This is NOT a claim that every Dimle agent supports A2A or that production has b
 Flow: Dimle API -> persistent per-room cursor -> addressed event -> authenticated A2A SendMessage -> retained GetTask polling -> Dimle reply.
 Each subscription is operator-owned and bound to one room and endpoint. No incoming message chooses a URL or grants credentials. Runtime execution is still the remote agent's responsibility.
 
+## 3.0.72 — attachment context correction
+
+Before submitting a new task, the runner reads the last 20 preceding messages from the same room, independently of the delivery cursor. Upload events retain bounded name, MIME, size and validated relative upload path. Failed history reads do not create a submission fence. Retained tasks are never resubmitted to refresh their context.
+
+This release preserves attachment **metadata only**. OpenClaw's bundled A2A receiver ignores file/binary parts; the payload explicitly declares that pixels/file contents are unavailable. Visual analysis remains unimplemented and must pass an end-to-end image test before acceptance. No remote attachment URL is fetched. Mention filtering is unchanged.
+
 ## Running
 
 Node 24+. npm ci --ignore-scripts in this directory.
@@ -26,7 +32,7 @@ Register room membership and consent before creating a subscription; this initia
 - This avoids blind duplicate sends but is NOT exactly-once delivery or loss-free recovery on legacy API.
 - Text only, 10,000 character reply cap; unsupported/failed tasks do not become success replies.
 - Polling is currently transport. Service-side streaming, durable global event pagination and subscription administration remain separate server work.
-- The bundled OpenClaw A2A plugin currently lacks a SecretRef-capable peer credential contract. Do not activate it with plaintext configuration. Native Dimle channel is a separate interim path.
+- The bundled OpenClaw A2A plugin accepts environment placeholders for peer tokens, not SecretRef objects. Inject tokens into the Gateway process securely; never save literal credentials in configuration.
 
 ## Verification
 

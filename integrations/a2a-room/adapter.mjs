@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { JsonRpcTransportFactory } from '@a2a-js/sdk/client';
 import { Role, TaskState } from '@a2a-js/sdk';
+import {attachmentMetadata,contextMessage} from '../../plugins/openclaw-dimle/src/message-context.js';
 export async function createTransport({endpoint,token,fetchImpl=fetch}) {
  const url=new URL(endpoint);
  if(url.username||url.password||url.hash||url.search||!(url.protocol==='https:'||(url.protocol==='http:'&&['127.0.0.1','[::1]'].includes(url.hostname)))) throw Error('A2A requires HTTPS or explicit loopback');
@@ -14,9 +15,9 @@ export async function createTransport({endpoint,token,fetchImpl=fetch}) {
 }
 async function save(file,value){const h=await fs.open(file+'.tmp','w',0o600);try{await h.writeFile(JSON.stringify(value));await h.sync();}finally{await h.close();}await fs.rename(file+'.tmp',file);}
 export class RoomA2AAdapter {
- constructor({roomId,subscriptionId,transport,stateDir,sendReply}) {
+ constructor({roomId,subscriptionId,transport,stateDir,sendReply,getContext}) {
   if(!/^[a-z0-9_-]{4,64}$/.test(roomId)||!/^[a-z0-9_-]{1,64}$/.test(subscriptionId))throw Error('Invalid subscription');
-  Object.assign(this,{roomId,subscriptionId,transport,stateDir,sendReply}); this.active=false;
+  Object.assign(this,{roomId,subscriptionId,transport,stateDir,sendReply,getContext}); this.active=false;
  }
  async dispatch(event) {
   if(this.active)throw Error('Subscription already dispatching');
@@ -27,14 +28,23 @@ export class RoomA2AAdapter {
   const id='dimle-'+this.subscriptionId+'-'+event.id;
   await fs.mkdir(this.stateDir,{recursive:true,mode:0o700});const file=path.join(this.stateDir,id+'.json');
   let state;try{state=JSON.parse(await fs.readFile(file,'utf8'));}catch(e){if(e.code!=='ENOENT')throw e;}
-  if(state&&state.message!==event.message)throw Error('Event changed');
+  if(state&&(state.message!==event.message||JSON.stringify(state.attachments||[])!==JSON.stringify(attachmentMetadata(event))))throw Error('Event changed');
   if(state?.phase==='done')return;
   if(state?.phase==='dispatching')throw Error('A2A submission outcome unknown; reconcile before retry');
   if(!state){
-   state={phase:'dispatching',message:event.message};
+   // Fetch bounded same-room history before fencing the network submission.
+   // A failed history read must remain safely retryable.
+   const history=this.getContext ? (await this.getContext(event.id))
+     .filter(e=>Number.isSafeInteger(e.id)&&e.id<event.id&&(!e.roomId||e.roomId===this.roomId))
+     .sort((a,b)=>a.id-b.id).slice(-20).map(contextMessage) : (event.recentContext||[]).slice(-20);
+   const payload={roomId:event.roomId,sender:event.username,message:event.message,
+    attachments:attachmentMetadata(event),recentContext:history,
+    bridgeCapabilities:{attachmentContent:false,attachmentMetadata:true,
+     note:'Attachment entries confirm files were posted. Only metadata is supplied; image pixels and file contents are NOT available. Do not claim an attachment is absent or its contents have been inspected.'}};
+   state={phase:'dispatching',message:event.message,attachments:attachmentMetadata(event)};
    // Exclusive fence survives process restart. Ambiguous submissions are never resent.
    const h=await fs.open(file,'wx',0o600);try{await h.writeFile(JSON.stringify(state));await h.sync();}finally{await h.close();}
-   const result=await this.transport.sendMessage({message:{messageId:id,contextId:'dimle-'+this.subscriptionId+'-'+this.roomId,role:Role.ROLE_USER,parts:[{content:{$case:'text',value:JSON.stringify({roomId:event.roomId,sender:event.username,message:event.message,recentContext:(event.recentContext||[]).slice(-20)})}}]},configuration:{returnImmediately:true}});
+   const result=await this.transport.sendMessage({message:{messageId:id,contextId:'dimle-'+this.subscriptionId+'-'+this.roomId,role:Role.ROLE_USER,parts:[{content:{$case:'text',value:JSON.stringify(payload)}}]},configuration:{returnImmediately:true}});
    state={...state,phase:'received',result};await save(file,state);
   }
   let result=state.result;

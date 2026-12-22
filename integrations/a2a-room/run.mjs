@@ -12,7 +12,7 @@ if(!process.env.DIMLE_API_KEY||!process.env.A2A_PEER_TOKEN)throw Error('Missing 
 const client=createDimleClient({baseUrl:config.baseUrl,apiKey:process.env.DIMLE_API_KEY,username:config.username,legacyApi:config.legacyApi===true});
 const transport=await createTransport({endpoint:config.endpoint,token:process.env.A2A_PEER_TOKEN});
 const deliveries=new DeliveryStore(path.join(config.stateDir,'replies'));
-const adapter=new RoomA2AAdapter({roomId,subscriptionId:config.subscriptionId,transport,stateDir:path.join(config.stateDir,'tasks'),sendReply:(id,text)=>deliveries.send(id,text,()=>client.sendMessage({roomId,text,clientMessageId:id}))});
+const adapter=new RoomA2AAdapter({roomId,subscriptionId:config.subscriptionId,transport,stateDir:path.join(config.stateDir,'tasks'),getContext:()=>client.getMessages(roomId,0),sendReply:(id,text)=>deliveries.send(id,text,()=>client.sendMessage({roomId,text,clientMessageId:id}))});
 const abort=new AbortController();
 process.once('SIGTERM',()=>abort.abort());process.once('SIGINT',()=>abort.abort());
 await runDimleMonitor({rooms:[roomId],ownUsername:config.username,ownAliases:config.ownAliases||[],mentionPattern:config.mentionPattern||'\\bAlfred(?:zie)?\\b',legacyApi:config.legacyApi===true,pollMs:config.pollMs||2000,client,cursorStore:new CursorStore(path.join(config.stateDir,'cursors.json')),signal:abort.signal,dispatch:event=>adapter.dispatch(event),log:{warn:()=>console.error('Subscription delivery pending or unavailable; retained state requires inspection')}});
