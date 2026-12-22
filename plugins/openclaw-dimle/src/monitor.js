@@ -54,19 +54,24 @@ export async function runDimleMonitor(options) {
   const pollMs = Math.max(500, options.pollMs || DEFAULT_POLL_MS);
   let consecutiveFailures = 0;
   while (!signal.aborted) {
-    try {
-      for (const roomId of rooms) {
-        if (signal.aborted) break;
+    const failures = [];
+    for (const roomId of rooms) {
+      if (signal.aborted) break;
+      try {
         const result = await pollRoomOnce({ ...options, roomId });
         options.onPoll?.(roomId, result);
+      } catch (error) {
+        failures.push({ roomId, error });
       }
-      consecutiveFailures = 0;
-      await wait(pollMs, signal);
-    } catch (error) {
-      consecutiveFailures += 1;
-      options.onPollError?.(error);
-      log?.warn?.(`Dimle receive failed; retrying (${error instanceof Error ? error.message : String(error)})`);
-      await wait(Math.min(30_000, pollMs * 2 ** Math.min(consecutiveFailures, 5)), signal);
     }
+    // Report after the round so another room's success cannot hide a failure.
+    for (const { roomId, error } of failures) {
+      options.onPollError?.(error);
+      log?.warn?.(`Dimle receive failed in room ${roomId}; retrying (${error instanceof Error ? error.message : String(error)})`);
+    }
+    consecutiveFailures = failures.length ? consecutiveFailures + 1 : 0;
+    await wait(failures.length
+      ? Math.min(30_000, pollMs * 2 ** Math.min(consecutiveFailures, 5))
+      : pollMs, signal);
   }
 }

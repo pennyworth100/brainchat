@@ -4,7 +4,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { CursorStore } from "../src/cursor-store.js";
-import { pollRoomOnce } from "../src/monitor.js";
+import { pollRoomOnce, runDimleMonitor } from "../src/monitor.js";
 
 async function fixture(t) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "dimle-cursor-restart-"));
@@ -215,4 +215,47 @@ test("filtered bot traffic stays committed when addressed dispatch fails across 
   assert.deepEqual(delivered, [15]);
   assert.deepEqual(fetchedCursors, [10, 14, 15]);
   assert.equal(await new CursorStore(file).get("fixture-room-a"), 15);
+});
+
+test("denied first room does not starve the next room or lose durable cursors", async (t) => {
+  const file = await fixture(t);
+  const rooms = ["fixture-room-denied", "fixture-room-allowed"];
+  const store = new CursorStore(file);
+  for (const room of rooms) await store.set(room, 10);
+  const controller = new AbortController();
+  const deadline = setTimeout(() => controller.abort(), 1500);
+  t.after(() => { clearTimeout(deadline); controller.abort(); });
+  const denied = Object.assign(new Error("fixture forbidden"), { status: 403 });
+  const errors = [];
+  const statusEvents = [];
+  const delivered = [];
+  const fetched = [];
+  let accessRestored = false;
+  const options = {
+    ownUsername: "Alfred", cursorStore: store,
+    client: { getMessages: async (room, cursor) => {
+      fetched.push([room, cursor]);
+      if (room === rooms[0] && !accessRestored) throw denied;
+      return [{ id: 11, username: "Max", message: "pending" }];
+    } },
+    dispatch: async event => delivered.push([event.roomId, event.id]),
+  };
+  await runDimleMonitor({
+    ...options, rooms, signal: controller.signal, pollMs: 500,
+    onPollError: error => { errors.push(error); statusEvents.push("error"); },
+    onPoll: room => { statusEvents.push(room); if (room === rooms[1]) controller.abort(); },
+  });
+  assert.deepEqual(errors, [denied]);
+  assert.deepEqual(statusEvents, [rooms[1], "error"]);
+  assert.deepEqual(fetched, rooms.map(room => [room, 10]));
+  assert.deepEqual(delivered, [[rooms[1], 11]]);
+  const restored = new CursorStore(file);
+  assert.equal(await restored.get(rooms[0]), 10);
+  assert.equal(await restored.get(rooms[1]), 11);
+  accessRestored = true;
+  for (const roomId of rooms) {
+    await pollRoomOnce({ ...options, roomId, cursorStore: restored });
+  }
+  assert.deepEqual(delivered, [[rooms[1], 11], [rooms[0], 11]]);
+  for (const room of rooms) assert.equal(await new CursorStore(file).get(room), 11);
 });
