@@ -9,15 +9,18 @@ import { createUploadParser, createBatchUploadParser } from "./src/lib/upload-pa
 import { validateAttachmentBatch } from "./src/lib/attachment-batch";
 import crypto from "crypto";
 import fs from "fs";
-import { and, asc, eq, desc, gt } from "drizzle-orm";
+import { and, asc, eq, desc, gt, isNull } from "drizzle-orm";
 import { RateLimiterPostgres } from "rate-limiter-flexible";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { db, pool } from "./src/lib/db";
+import { writeOrderedMessage, IdempotencyConflictError } from "./src/lib/ordered-message-writer";
 import {
   authenticateAgent,
   loadAgentPrincipals,
   type AgentPrincipal,
 } from "./src/lib/agent-api-auth";
+import { createRoomDiscoveryRouter } from "./src/lib/room-discovery";
+import { createAgentSubscriptionsRouter, subscriptionBackend } from "./src/lib/agent-subscriptions";
 import type { JoinErrorDetails } from "./src/lib/join-error";
 import { registerPrivateMessages } from "./src/lib/private-message";
 import { rooms as roomsTable, messages as messagesTable } from "./src/lib/db/schema";
@@ -46,7 +49,7 @@ const MAX_USERNAME_LENGTH = 64;
 const MAX_MESSAGE_LENGTH = 10_000;
 const MAX_IMAGE_DATA_URL_LENGTH = 12 * 1024 * 1024;
 
-class IdempotencyConflictError extends Error {}
+
 
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
@@ -109,10 +112,7 @@ async function saveMessage(
   type: string,
   content: string
 ) {
-  const [row] = await db
-    .insert(messagesTable)
-    .values({ roomId, username, type, content, ts: new Date() })
-    .returning();
+  const { row } = await writeOrderedMessage(pool, { roomId, username, type, content });
   touchRoom(roomId).catch(() => {});
   return deserializeMessage(row);
 }
@@ -123,39 +123,11 @@ async function saveAgentMessage(
   content: string,
   clientMessageId?: string
 ) {
-  if (!clientMessageId) {
-    return { message: await saveMessage(roomId, username, "message", content), deduplicated: false };
-  }
-
-  const [inserted] = await db
-    .insert(messagesTable)
-    .values({ roomId, username, type: "message", content, clientMessageId, ts: new Date() })
-    .onConflictDoNothing({
-      target: [messagesTable.roomId, messagesTable.username, messagesTable.clientMessageId],
-    })
-    .returning();
-
-  if (inserted) {
-    touchRoom(roomId).catch(() => {});
-    return { message: deserializeMessage(inserted), deduplicated: false };
-  }
-
-  const [existing] = await db
-    .select()
-    .from(messagesTable)
-    .where(
-      and(
-        eq(messagesTable.roomId, roomId),
-        eq(messagesTable.username, username),
-        eq(messagesTable.clientMessageId, clientMessageId)
-      )
-    )
-    .limit(1);
-  if (!existing) throw new Error("Idempotent message conflict could not be resolved");
-  if (existing.type !== "message" || existing.content !== content) {
-    throw new IdempotencyConflictError("clientMessageId was already used for another payload");
-  }
-  return { message: deserializeMessage(existing), deduplicated: true };
+  const { row, deduplicated } = await writeOrderedMessage(pool, {
+    roomId, username, type: "message", content, clientMessageId,
+  });
+  if (!deduplicated) touchRoom(roomId).catch(() => {});
+  return { message: deserializeMessage(row), deduplicated };
 }
 
 interface MessageRow {
@@ -460,6 +432,16 @@ async function main() {
     res.locals.agentPrincipal = principal;
     nxt();
   }
+
+  // Agent-key scope is currently global, matching the existing message API.
+  // Never expose reserved/unconfigured rooms or credential columns.
+  expressApp.use("/api/agent/rooms", createRoomDiscoveryRouter(AGENT_PRINCIPALS,
+    async (after, limit) => db.select({ id: roomsTable.id }).from(roomsTable)
+      .where(and(isNull(roomsTable.creationTokenHash), after ? gt(roomsTable.id, after) : undefined))
+      .orderBy(asc(roomsTable.id)).limit(limit)));
+
+  expressApp.use("/api/agent/subscriptions",
+    createAgentSubscriptionsRouter(AGENT_PRINCIPALS, subscriptionBackend(pool)));
 
   // GET /api/messages/:roomId
   expressApp.get(

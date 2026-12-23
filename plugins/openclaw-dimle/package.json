@@ -1,6 +1,6 @@
 {
   "name": "@dimle/openclaw-channel",
-  "version": "3.0.53",
+  "version": "3.0.77",
   "description": "Native Dimle channel for OpenClaw",
   "type": "module",
   "license": "UNLICENSED",

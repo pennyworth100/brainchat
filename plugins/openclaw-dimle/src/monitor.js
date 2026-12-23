@@ -57,12 +57,47 @@ export async function pollRoomOnce({ roomId, ownUsername, ownAliases = [], menti
 }
 
 export async function runDimleMonitor(options) {
-  const { rooms, signal, log } = options;
+  const { signal, log } = options;
   const pollMs = Math.max(500, options.pollMs || DEFAULT_POLL_MS);
   let consecutiveFailures = 0;
   const pendingRooms = new Set();
   while (!signal.aborted) {
     const failures = [];
+    let rooms = options.rooms;
+    if (options.getRooms) {
+      try {
+        // The provider owns authenticated discovery and the durable activation
+        // boundary. Never infer a new room's baseline from its first fetch.
+        const discovered = await options.getRooms();
+        if (signal.aborted) break;
+        if (!Array.isArray(discovered) || discovered.length > 1000) {
+          throw new Error('Invalid discovered room batch');
+        }
+        const seen = new Set();
+        for (const room of discovered) {
+          if (!room || typeof room.roomId !== 'string' ||
+              !/^[a-z0-9_-]{4,64}$/.test(room.roomId) ||
+              !Number.isSafeInteger(room.initialCursor) || room.initialCursor < 0 ||
+              seen.has(room.roomId)) throw new Error('Invalid discovered room entry');
+          seen.add(room.roomId);
+        }
+        // Validate the entire bounded batch before touching persistent state.
+        for (const room of discovered) {
+          if (signal.aborted) break;
+          if (await options.cursorStore.get(room.roomId) === null) {
+            await options.cursorStore.set(room.roomId, room.initialCursor);
+          }
+        }
+        rooms = discovered.map(room => room.roomId);
+      } catch (error) {
+        // A failed discovery is not an empty scope or permission to reset state.
+        options.onPollError?.(error);
+        log?.warn?.('Dimle room discovery failed; retrying without resetting cursors');
+        consecutiveFailures += 1;
+        await wait(Math.min(30_000, pollMs * 2 ** Math.min(consecutiveFailures, 5)), signal);
+        continue;
+      }
+    }
     for (const roomId of rooms) {
       if (signal.aborted) break;
       try {
