@@ -6,7 +6,8 @@ import {CursorStore} from '../../plugins/openclaw-dimle/src/cursor-store.js';
 import {DeliveryStore} from '../../plugins/openclaw-dimle/src/delivery-store.js';
 import {runDimleMonitor} from '../../plugins/openclaw-dimle/src/monitor.js';
 
-const ROOM_ID = /^[a-z0-9_-]{4,64}$/;
+// Keep opaque IDs byte-exact; the server paginates with PostgreSQL COLLATE "C".
+const ROOM_ID = /^[A-Za-z0-9_-]{4,64}$/;
 const MAX_ROOMS = 1000; // The monitor's bounded discovery batch limit.
 const STAGING_EXCLUSIONS = ['storm935', 'spoon651'];
 

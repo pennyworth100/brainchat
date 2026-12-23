@@ -16,7 +16,7 @@ export function createRoomDiscoveryRouter(principals: AgentPrincipal[], readPage
     }
     const after = req.query.after ?? "";
     const rawLimit = req.query.limit ?? "100";
-    if (typeof after !== "string" || (after !== "" && !/^[a-z0-9_-]{4,64}$/.test(after)) ||
+    if (typeof after !== "string" || (after !== "" && !/^[A-Za-z0-9_-]{4,64}$/.test(after)) ||
         typeof rawLimit !== "string" || !/^[1-9][0-9]{0,2}$/.test(rawLimit) || Number(rawLimit) > 100) {
       return res.status(400).json({ error: "Invalid room page" });
     }

@@ -17,7 +17,7 @@ export async function createTransport({endpoint,token,fetchImpl=fetch}) {
 async function save(file,value){const h=await fs.open(file+'.tmp','w',0o600);try{await h.writeFile(JSON.stringify(value));await h.sync();}finally{await h.close();}await fs.rename(file+'.tmp',file);}
 export class RoomA2AAdapter {
  constructor({roomId,subscriptionId,transport,stateDir,sendReply,getContext}) {
-  if(!/^[a-z0-9_-]{4,64}$/.test(roomId)||!/^[a-z0-9_-]{1,64}$/.test(subscriptionId))throw Error('Invalid subscription');
+  if(!/^[A-Za-z0-9_-]{4,64}$/.test(roomId)||!/^[a-z0-9_-]{1,64}$/.test(subscriptionId))throw Error('Invalid subscription');
   Object.assign(this,{roomId,subscriptionId,transport,stateDir,sendReply,getContext}); this.active=false;
  }
  async dispatch(event) {

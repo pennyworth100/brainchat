@@ -76,7 +76,7 @@ export async function runDimleMonitor(options) {
         const seen = new Set();
         for (const room of discovered) {
           if (!room || typeof room.roomId !== 'string' ||
-              !/^[a-z0-9_-]{4,64}$/.test(room.roomId) ||
+              !/^[A-Za-z0-9_-]{4,64}$/.test(room.roomId) ||
               !Number.isSafeInteger(room.initialCursor) || room.initialCursor < 0 ||
               seen.has(room.roomId)) throw new Error('Invalid discovered room entry');
           seen.add(room.roomId);

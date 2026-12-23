@@ -319,3 +319,28 @@ test('abort while discovery is in flight leaves no cursor or room read',async t=
   await runner.run({signal:f.controller.signal});
   assert.deepEqual(f.reads,[]);assert.deepEqual(await fs.readdir(f.stateDir),[]);
 });
+
+test('mixed-case IDs survive pagination, adapter context, replies and restart as distinct rooms',async t=>{
+  const f=await fixture(t), upper='AbCdEfGhIjKlMn01', lower='abCdEfGhIjKlMn01';
+  const pages=[];
+  f.client.getSubscriptionRooms=async(_, {after})=>{
+    pages.push(after);
+    if(after==='')return {rooms:[room(upper,0)],nextCursor:upper};
+    assert.equal(after,upper);return page([room(lower,0),room('river372',999)]);
+  };
+  const rows={[upper]:[event(216,'Elon upper',upper)],[lower]:[event(217,'Elon lower',lower)],river372:[]};
+  f.client.getMessages=async(id,after)=>{assert.ok(Object.hasOwn(rows,id));f.reads.push({roomId:id,after});return rows[id].filter(e=>e.id>after);};
+  const runner=f.make();await runner.cursorStore.set('river372',215);
+  await runner.run({signal:f.controller.signal,onPoll:id=>{if(id==='river372')f.controller.abort();}});
+  assert.deepEqual(pages,['',upper]);assert.deepEqual(f.replies.map(r=>r.roomId),[upper,lower]);
+  assert.deepEqual(f.submissions.map(r=>r.message.contextId),[upper,lower].map(id=>'dimle-'+subscriptionId+'-'+id));
+  assert.deepEqual(f.submissions.map(r=>JSON.parse(r.message.parts[0].content.value).roomId),[upper,lower]);
+  const expected={river372:215,[upper]:216,[lower]:217};
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(f.stateDir,'cursors.json'),'utf8')),expected);
+  const restart=f.make(),abort=new AbortController();
+  await restart.run({signal:abort.signal,onPoll:id=>{if(id==='river372')abort.abort();}});
+  assert.equal(f.submissions.length,2);assert.equal(f.replies.length,2);
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(f.stateDir,'cursors.json'),'utf8')),expected);
+  assert.deepEqual(await discoverSubscriptionRooms({subscriptionId,client:f.client,excludeRooms:[upper]}),[room(lower),room('river372',999)]);
+  assert.deepEqual(await discoverSubscriptionRooms({subscriptionId,client:f.client,excludeRooms:[lower]}),[room(upper),room('river372',999)]);
+});

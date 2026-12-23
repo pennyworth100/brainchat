@@ -75,3 +75,20 @@ test("storage errors never become an empty scope or successful activation",async
     assert.equal(r.status,503); assert.ok(!JSON.stringify(await r.json()).includes("must not access"));
   }
 });
+
+test('mixed-case subscription cursors and baselines are not normalized', async t => {
+  const ids = ['AbCdEfGhIjKlMn01', 'abCdEfGhIjKlMn01', 'river372'];
+  const seen: string[] = [];
+  const base = await fixture(t, {...failBackend, rooms:async (account, sub, after, limit) => {
+    assert.equal(account, 'elon'); assert.equal(sub, 'sub'); seen.push(after);
+    return ids.map((roomId, i) => ({roomId, initialCursor:i+215})).filter(r => r.roomId > after).slice(0,limit);
+  }});
+  let after = '';
+  for (const [i,id] of ids.entries()) {
+    const r=await fetch(base+'/sub/rooms?limit=1&after='+encodeURIComponent(after), {headers});
+    assert.equal(r.status,200); const p=await r.json();
+    assert.deepEqual(p.rooms,[{roomId:id,initialCursor:i+215}]);
+    assert.equal(p.nextCursor,i===ids.length-1?null:id); after=p.nextCursor??'';
+  }
+  assert.deepEqual(seen,['',ids[0],ids[1]]);
+});

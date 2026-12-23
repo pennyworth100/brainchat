@@ -1,6 +1,18 @@
-# Global text A2A rollout — 3.0.77 candidate
+# Global text A2A rollout — 3.0.78 candidate
 
 This is a candidate procedure, not a record of independent acceptance. Images remain metadata-only (`attachmentContent:false`). Autonomous wake recovery and standalone acceptance remain separate open gates.
+
+## 3.0.78 compatibility fix
+
+3.0.77 rejected existing mixed-case random room IDs during discovery. 3.0.78 accepts
+these IDs throughout client, monitor and adapter, preserves their exact case in
+state/context/replies/exclusions, and uses byte-ordered server pagination across
+database locales. Only readable aliases (for example RIVER372) normalize to lower
+case, matching the server. Never lowercase inventory or existing cursor keys.
+There is no new database migration or state-format change in this patch. Deploy
+the verified server first, then replace the one runner after fresh idle/backup
+checks. A bridge already verified to enforce exclusions needs no extra restart.
+Existing activation with the same account/subscription must remain created:false.
 
 ## Server and database
 
@@ -15,7 +27,7 @@ This is a candidate procedure, not a record of independent acceptance. Images re
 
 Before any runtime change obtain idle/task/state evidence. Keep:
 - subscriptionId `elon-staging-river372`
-- the existing absolute stateDir, tasks, replies and cursors (last independently coordinated river372 cursor: 215)
+- the existing absolute stateDir, tasks, replies and ACTUAL current cursors after idle verification (215 is historical, never assign it or rewind newer progress)
 - current credentials and endpoint; never place them in source or chat.
 
 Back up code/config/state for evidence. Stop and confirm exit of the old runner before starting one replacement. Do not restore an old state snapshot over progress.
@@ -35,6 +47,7 @@ The bridge must independently enforce the agreed scope. Its current river372-onl
 - Verify prior river372 cursor/task/reply identities survive, with no historical replay.
 - Create two isolated staging rooms and verify concurrent addressed messages each produce one response in their own room and isolated context.
 - After the runner starts, create a third room and immediately send its marker BEFORE any discovery/bootstrap acknowledgement. It must be delivered once without manually editing the room list.
+- Verify mixed-case IDs survive discovery and pagination unchanged, with no normalization of cursor keys.
 - Verify exclusions perform no room-history read, dispatch or reply.
 - Observe duplicate window and record room ID, message ID, task/context ID, outbox/reply, cursor and process identities.
 - Discovery failure must preserve state; retry/restart must preserve activation boundaries and saved cursors.

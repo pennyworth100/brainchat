@@ -37,6 +37,47 @@ test('existing cursor wins over provider baseline, including after restart', asy
     client:{getMessages:async(r,a)=>{after=a;return []}},onPoll:()=>controller.abort()});
   assert.equal(after,215); assert.equal(await restarted.get('river372'),215);
 });
+test('case-distinct discovered rooms dispatch exactly and persist separate cursors without resetting river372', async t => {
+  const {file,store,controller,options} = await harness(t);
+  await store.set('river372',215);
+  const restarted = new CursorStore(file);
+  const mixedRoom = 'AbC9dEf0GhI1jKl2';
+  const lowerRoom = 'abc9def0ghi1jkl2';
+  const rooms = [
+    {roomId:'river372',initialCursor:0},
+    {roomId:mixedRoom,initialCursor:7},
+    {roomId:lowerRoom,initialCursor:40},
+  ];
+  const messages = new Map([
+    ['river372',[]],
+    [mixedRoom,[{id:12,username:'Alfred',message:'mixed-case room'}]],
+    [lowerRoom,[{id:43,username:'Alfred',message:'lowercase room'}]],
+  ]);
+  const fetches=[],dispatched=[],polled=[],errors=[];
+  await runDimleMonitor({...options,cursorStore:restarted,getRooms:async()=>rooms,
+    client:{getMessages:async(roomId,after)=>{
+      fetches.push([roomId,after]);
+      assert.ok(messages.has(roomId),'must fetch the exact discovered room ID');
+      return messages.get(roomId);
+    }},
+    dispatch:async e=>dispatched.push(e),
+    onPoll:roomId=>{polled.push(roomId);if(polled.length===rooms.length)controller.abort()},
+    onPollError:error=>{errors.push(error);controller.abort()},
+  });
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(fetches,[['river372',215],[mixedRoom,7],[lowerRoom,40]]);
+  assert.deepEqual(polled,['river372',mixedRoom,lowerRoom]);
+  assert.deepEqual(dispatched,[
+    {id:12,username:'Alfred',message:'mixed-case room',roomId:mixedRoom,recentContext:[]},
+    {id:43,username:'Alfred',message:'lowercase room',roomId:lowerRoom,recentContext:[]},
+  ]);
+  assert.deepEqual(JSON.parse(await fs.readFile(file,'utf8')),
+    {river372:215,[mixedRoom]:12,[lowerRoom]:43});
+  const persisted = new CursorStore(file);
+  assert.equal(await persisted.get('river372'),215);
+  assert.equal(await persisted.get(mixedRoom),12);
+  assert.equal(await persisted.get(lowerRoom),43);
+});
 test('refresh discovers another room on a later round', async t => {
   const {store,controller,options} = await harness(t);
   let rounds=0;const dispatched=[];

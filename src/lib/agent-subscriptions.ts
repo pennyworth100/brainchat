@@ -17,12 +17,13 @@ export function subscriptionBackend(pool: Pick<Pool, "connect" | "query">): Subs
         [accountId, subscriptionId],
       );
       if (!exists.rowCount) return null;
+      // ASCII room IDs use byte order, matching the runner across database locales.
       const result = await pool.query<Room>(
         `SELECT r.id AS "roomId", COALESCE(b.initial_cursor, 0) AS "initialCursor"
          FROM rooms r LEFT JOIN agent_subscription_rooms b
            ON b.room_id=r.id AND b.account_id=$1 AND b.subscription_id=$2
-         WHERE r.creation_token_hash IS NULL AND r.id > $3
-         ORDER BY r.id LIMIT $4`,
+         WHERE r.creation_token_hash IS NULL AND r.id COLLATE "C" > $3 COLLATE "C"
+         ORDER BY r.id COLLATE "C" LIMIT $4`,
         [accountId, subscriptionId, after, limit],
       );
       return result.rows;
@@ -60,7 +61,7 @@ export function createAgentSubscriptionsRouter(principals: AgentPrincipal[], bac
   router.get("/:subscriptionId/rooms", async (req, res) => {
     const after = req.query.after ?? "";
     const rawLimit = req.query.limit ?? "100";
-    if (typeof after !== "string" || (after !== "" && !/^[a-z0-9_-]{4,64}$/.test(after)) ||
+    if (typeof after !== "string" || (after !== "" && !/^[A-Za-z0-9_-]{4,64}$/.test(after)) ||
         typeof rawLimit !== "string" || !/^[1-9][0-9]{0,2}$/.test(rawLimit) || Number(rawLimit) > 100) {
       return res.status(400).json({ error: "Invalid room page" });
     }

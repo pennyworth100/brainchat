@@ -43,13 +43,13 @@ export function createDimleClient({ baseUrl, apiKey, username, legacyApi = false
 
     async getSubscriptionRooms(subscriptionId, { after = "", limit = 100 } = {}) {
       const url = subscriptionUrl(subscriptionId);
-      if (typeof after !== "string" || (after !== "" && !/^[a-z0-9_-]{4,64}$/.test(after)) ||
+      if (typeof after !== "string" || (after !== "" && !/^[A-Za-z0-9_-]{4,64}$/.test(after)) ||
           !Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error("Invalid subscription room page request");
       const query = new URLSearchParams({ after, limit: String(limit) });
       const body = await requestJson(`${url}/rooms?${query}`, { headers, redirect: "error" }, timeoutMs);
       if (!body || !Array.isArray(body.rooms) || body.rooms.length > limit ||
-          !(body.nextCursor === null || (typeof body.nextCursor === "string" && /^[a-z0-9_-]{4,64}$/.test(body.nextCursor))) ||
-          body.rooms.some(room => !room || typeof room.roomId !== "string" || !/^[a-z0-9_-]{4,64}$/.test(room.roomId) ||
+          !(body.nextCursor === null || (typeof body.nextCursor === "string" && /^[A-Za-z0-9_-]{4,64}$/.test(body.nextCursor))) ||
+          body.rooms.some(room => !room || typeof room.roomId !== "string" || !/^[A-Za-z0-9_-]{4,64}$/.test(room.roomId) ||
             !Number.isSafeInteger(room.initialCursor) || room.initialCursor < 0)) {
         throw new Error("Invalid subscription room page response");
       }
@@ -85,7 +85,10 @@ export function createDimleClient({ baseUrl, apiKey, username, legacyApi = false
 }
 
 export function parseDimleTarget(target) {
-  const roomId = String(target).replace(/^room:/, "").trim().toLowerCase();
-  if (!/^[a-z0-9_-]{4,64}$/.test(roomId)) throw new Error("Invalid Dimle room target");
+  // Random room IDs are case-sensitive. Only readable aliases are canonicalized,
+  // matching the server normalizeRoomId contract; never rewrite discovered IDs.
+  const raw = String(target).replace(/^room:/, "").trim();
+  const roomId = /^[a-z]{3,5}\d{3}$/i.test(raw) ? raw.toLowerCase() : raw;
+  if (!/^[A-Za-z0-9_-]{4,64}$/.test(roomId)) throw new Error("Invalid Dimle room target");
   return roomId;
 }

@@ -55,3 +55,20 @@ test("empty inventory is explicit; database failure is not an empty list", async
   assert.equal(response.status, 500);
   assert.deepEqual(await response.json(), { error: "Room discovery unavailable" });
 });
+
+test('mixed-case inventory cursors remain byte-exact across pages', async t => {
+  const ids = ['AbCdEfGhIjKlMn01', 'abCdEfGhIjKlMn01', 'river372'];
+  const cursors: string[] = [];
+  const url = await fixture(t, async (after, limit) => {
+    cursors.push(after); return ids.filter(id => id > after).slice(0, limit).map(id => ({id}));
+  });
+  let after = ''; const found: string[] = [];
+  for (const id of ids) {
+    const r = await fetch(`${url}?limit=1&after=${encodeURIComponent(after)}`, {headers});
+    assert.equal(r.status, 200); const p = await r.json();
+    assert.deepEqual(p.rooms, [{roomId:id}]); found.push(p.rooms[0].roomId);
+    assert.equal(p.nextCursor, id === ids.at(-1) ? null : id);
+    after = p.nextCursor ?? '';
+  }
+  assert.deepEqual(found, ids); assert.deepEqual(cursors, ['', ids[0], ids[1]]);
+});

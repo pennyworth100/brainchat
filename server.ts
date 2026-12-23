@@ -9,7 +9,7 @@ import { createUploadParser, createBatchUploadParser } from "./src/lib/upload-pa
 import { validateAttachmentBatch } from "./src/lib/attachment-batch";
 import crypto from "crypto";
 import fs from "fs";
-import { and, asc, eq, desc, gt, isNull } from "drizzle-orm";
+import { and, asc, eq, desc, gt, isNull, sql } from "drizzle-orm";
 import { RateLimiterPostgres } from "rate-limiter-flexible";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { db, pool } from "./src/lib/db";
@@ -437,8 +437,8 @@ async function main() {
   // Never expose reserved/unconfigured rooms or credential columns.
   expressApp.use("/api/agent/rooms", createRoomDiscoveryRouter(AGENT_PRINCIPALS,
     async (after, limit) => db.select({ id: roomsTable.id }).from(roomsTable)
-      .where(and(isNull(roomsTable.creationTokenHash), after ? gt(roomsTable.id, after) : undefined))
-      .orderBy(asc(roomsTable.id)).limit(limit)));
+      .where(and(isNull(roomsTable.creationTokenHash), after ? sql`${roomsTable.id} COLLATE "C" > ${after} COLLATE "C"` : undefined))
+      .orderBy(sql`${roomsTable.id} COLLATE "C"`).limit(limit)));
 
   expressApp.use("/api/agent/subscriptions",
     createAgentSubscriptionsRouter(AGENT_PRINCIPALS, subscriptionBackend(pool)));
