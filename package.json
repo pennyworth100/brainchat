@@ -1,6 +1,6 @@
 {
   "name": "dimle",
-  "version": "3.0.10",
+  "version": "3.0.78",
   "description": "Dimle — chat rooms, now on Next.js",
   "private": true,
   "scripts": {
@@ -15,7 +15,7 @@
     "argon2": "^0.45.1",
     "drizzle-orm": "^0.45.1",
     "express": "^4.21.0",
-    "multer": "2.4.0",
+    "multer": "2.5.0",
     "next": "^15.3.0",
     "pg": "^8.20.0",
     "rate-limiter-flexible": "^11.2.1",

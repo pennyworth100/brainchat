@@ -29,6 +29,13 @@
       "when": 1791428478021,
       "tag": "0003_spotty_zombie",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797986203187,
+      "tag": "0004_agent_subscription_boundary",
+      "breakpoints": true
     }
   ]
 }

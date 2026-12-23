@@ -48,17 +48,22 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
       - name: Install dependencies
-        run: npm ci
+        run: |
+          npm ci
+          npm ci --prefix plugins/openclaw-dimle --ignore-scripts
+          npm ci --prefix integrations/a2a-room --ignore-scripts
 
       - name: Audit production dependencies
         run: npm audit --omit=dev --audit-level=high
 
       - name: Unit and regression tests
-        run: npm test
+        run: |
+          npm test
+          npm --prefix integrations/a2a-room test
 
       - name: Typecheck
         run: npx tsc --noEmit
@@ -69,6 +74,7 @@ jobs:
       - name: Start isolated application
         env:
           NODE_ENV: production
+          TZ: America/New_York
         run: |
           npm start > /tmp/dimle-ci-server.log 2>&1 &
           echo $! > /tmp/dimle-ci-server.pid
@@ -82,7 +88,10 @@ jobs:
           exit 1
 
       - name: HTTP, Socket.IO and PostgreSQL integration tests
-        run: node --import tsx scripts/qa-reconnect-upload.ts
+        run: |
+          # The reconnect suite deliberately exhausts the room-creation limiter; run it last.
+          node --import tsx scripts/qa-global-subscriptions.ts
+          node --import tsx scripts/qa-reconnect-upload.ts
 
       - name: Upload server log on failure
         if: failure()

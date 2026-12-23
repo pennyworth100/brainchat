@@ -1,6 +1,6 @@
 {
   "name": "@dimle/openclaw-channel",
-  "version": "3.0.5",
+  "version": "3.0.78",
   "description": "Native Dimle channel for OpenClaw",
   "type": "module",
   "license": "UNLICENSED",
@@ -8,13 +8,16 @@
     "index.js",
     "setup-entry.js",
     "openclaw.plugin.json",
-    "src"
+    "src",
+    "secret-contract-api.js"
   ],
   "peerDependencies": {
     "openclaw": ">=2026.9.8"
   },
   "openclaw": {
-    "extensions": ["./index.js"],
+    "extensions": [
+      "./index.js"
+    ],
     "setupEntry": "./setup-entry.js",
     "channel": {
       "id": "dimle",
@@ -23,6 +26,11 @@
     }
   },
   "scripts": {
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "pack:openclaw": "node scripts/pack-openclaw.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "openclaw": "2026.12.16"
   }
 }

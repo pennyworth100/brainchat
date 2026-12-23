@@ -2,6 +2,8 @@ import {
   bigint,
   integer,
   pgTable,
+  primaryKey,
+  foreignKey,
   serial,
   text,
   timestamp,
@@ -44,3 +46,21 @@ export const rateLimits = pgTable("rate_limits", {
   points: integer("points").default(0).notNull(),
   expire: bigint("expire", { mode: "number" }),
 });
+
+// Durable activation boundaries; existing runner cursors take precedence.
+export const agentSubscriptions = pgTable("agent_subscriptions", {
+  accountId: varchar("account_id", { length: 64 }).notNull(),
+  subscriptionId: varchar("subscription_id", { length: 128 }).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, table => [primaryKey({ columns: [table.accountId, table.subscriptionId] })]);
+
+export const agentSubscriptionRooms = pgTable("agent_subscription_rooms", {
+  accountId: varchar("account_id", { length: 64 }).notNull(),
+  subscriptionId: varchar("subscription_id", { length: 128 }).notNull(),
+  roomId: text("room_id").notNull(),
+  initialCursor: integer("initial_cursor").notNull(),
+}, table => [
+  primaryKey({ columns: [table.accountId, table.subscriptionId, table.roomId] }),
+  foreignKey({ columns: [table.accountId, table.subscriptionId],
+    foreignColumns: [agentSubscriptions.accountId, agentSubscriptions.subscriptionId] }),
+]);
